@@ -1,0 +1,10 @@
+# xem số dư hợp lệ của ví <whose> bằng tài khoản <who>
+* gửi request xem số dư ví <whose> bằng tài khoản <who>
+* kiểm tra kết quả thành công và đúng contract "GET /v1/wallets/{id}/balance"
+* lưu body phản hồi vào ":SC_so_du"
+* kiểm tra JSON ":SC_so_du"
+
+   |json path |điều kiện              |
+   |----------|-----------------------|
+   |$.currency|= 'VND'                |
+   |$.amount  |is number and >= 0     |

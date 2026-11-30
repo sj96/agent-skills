@@ -1,0 +1,4 @@
+# Mọi file văn bản giữ LF khi checkout, kể cả trên Windows có core.autocrlf=true:
+# script sh có CRLF chạy hỏng (ký tự \r lọt vào lệnh, regex awk, so sánh chuỗi).
+* text=auto eol=lf
+*.bat text eol=crlf

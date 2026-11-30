@@ -1,0 +1,11 @@
+# đăng nhập web bằng tài khoản <who>
+* mở trang "đăng nhập"
+* nhập email của tài khoản <who>
+* nhập mật khẩu của tài khoản <who>
+* bấm nút "Đăng nhập"
+
+# đăng nhập web bằng tài khoản <who> với mật khẩu <password>
+* mở trang "đăng nhập"
+* nhập email của tài khoản <who>
+* nhập mật khẩu <password>
+* bấm nút "Đăng nhập"

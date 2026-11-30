@@ -1,0 +1,8 @@
+# Cấu hình cá nhân của Claude Code (không đưa lên repo)
+.claude/settings.local.json
+# Sao lưu, file tạm
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
+node_modules/
