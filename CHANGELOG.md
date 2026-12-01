@@ -7,6 +7,12 @@ Phiên bản hiện tại nằm ở `skills/sj96-workflow-setup/VERSION` — m�
 Chỉ khi user yêu cầu release mới lên `1.0.0`; sau đó theo SemVer (sửa lỗi → patch, thêm tính năng tương thích → minor, phá tương thích → major).
 Mỗi mục ghi **Added** (tạo), **Changed** (sửa), **Removed** (xoá), kèm lý do (yêu cầu của user hoặc lesson).
 
+## [0.0.3] — 2026-12-01
+
+### Fixed
+- **`npx skills` bỏ qua skill `sj96-work-pipeline` ở bản 0.0.2.** `description` trong frontmatter có `báo cáo: sự cố…`; chuỗi `: ` trong plain scalar làm YAML báo lỗi "Nested mappings are not allowed", nên ai cài 0.0.2 thiếu đúng skill trung tâm. Đã đổi thành `báo cáo — sự cố…`.
+- **Test:** kiểm `skill-names` trong conformance thêm luật YAML cho `description` không nháy: không có `: ` hay ` #`, không kết thúc bằng `:`, không mở đầu bằng ký tự chỉ thị YAML. Đã kiểm hai chiều: bản 0.0.2 → FAIL đúng skill này; bản sửa → PASS. Kiểm thêm bằng `npx skills add . --list` thấy đủ 13 skill.
+
 ## [0.0.2] — 2026-12-01
 
 Rà soát lỗi logic toàn bộ bộ skill và sửa mọi lỗi S1–S3 tìm được (khoảng 70 lỗi). Nguồn: user yêu cầu "rà soát xem còn các lỗi nào về mặt logic", rồi quyết định: hook shell **vá từng lỗ**, sửa **S1 + S2 + S3**, quy trình **theo đề xuất của reviewer**. Mỗi lỗi có test tự động, đã kiểm hai chiều (chạy test mới trên code cũ → FAIL; sau khi sửa → PASS).

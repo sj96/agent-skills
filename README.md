@@ -1,6 +1,6 @@
 # agent-skills
 
-![version](https://img.shields.io/badge/version-0.0.2-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+![version](https://img.shields.io/badge/version-0.0.3-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 Bộ **skill + agent theo vai trò** cho các coding agent: Claude Code, Cursor, Codex, OpenCode, GitHub Copilot (agent riêng), và mọi công cụ `npx skills` hỗ trợ (chế độ vai trò). Agent làm việc theo một quy trình có kiểm soát: phân tích từ góc nhìn người dùng → đánh giá kiến trúc → acceptance đóng băng → triển khai song song → kiểm thử → review mục tiêu. Các bước được kiểm bằng script, không dựa vào việc agent tự soát.
 

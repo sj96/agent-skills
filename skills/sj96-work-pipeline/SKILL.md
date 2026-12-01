@@ -1,6 +1,6 @@
 ---
 name: sj96-work-pipeline
-description: Quy trình làm việc chuẩn cho mọi việc không tầm thường — chọn pipeline (feature, sửa lỗi/hotfix, thay đổi nhỏ, refactor, nâng cấp, migration, hạ tầng, gỡ tính năng, hiệu năng, sửa dữ liệu, UI từ thiết kế, thiết kế UI/UX, tài liệu, thiết kế test, automation, spike, dọn dẹp; báo cáo: sự cố, release, phân tích, review, kiểm thử, audit bảo mật, lập kế hoạch), phân tích → acceptance đóng băng → task → triển khai → kiểm thử → release, điều phối agent theo vai trò. Dùng khi user giao việc từ mô tả, Jira, Figma hoặc file; câu hỏi đơn giản không cần.
+description: Quy trình làm việc chuẩn cho mọi việc không tầm thường — chọn pipeline (feature, sửa lỗi/hotfix, thay đổi nhỏ, refactor, nâng cấp, migration, hạ tầng, gỡ tính năng, hiệu năng, sửa dữ liệu, UI từ thiết kế, thiết kế UI/UX, tài liệu, thiết kế test, automation, spike, dọn dẹp; báo cáo — sự cố, release, phân tích, review, kiểm thử, audit bảo mật, lập kế hoạch), phân tích → acceptance đóng băng → task → triển khai → kiểm thử → release, điều phối agent theo vai trò. Dùng khi user giao việc từ mô tả, Jira, Figma hoặc file; câu hỏi đơn giản không cần.
 license: MIT
 compatibility: Script chạy bằng sh (macOS, Linux, Git Bash) hoặc PowerShell 5.1+; hook guard-scope cần sh.
 ---

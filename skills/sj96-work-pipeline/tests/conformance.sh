@@ -120,6 +120,12 @@ check_meta() {  # kiểm không cần fixture — chạy nền song song với w
         keys=$(awk 'NR == 1 { next } /^---/ { exit } /^[A-Za-z][A-Za-z-]*:/ { sub(/:.*/, ""); print }' "$d/SKILL.md" | grep -vxE 'name|description|license|compatibility|metadata|allowed-tools' | tr '\n' ' ')
         [ -z "$keys" ] || bad="$bad $n(trường frontmatter lạ: $keys)"
         awk 'NR == 1 { next } /^---/ { exit } /^description:/ && /[<>]/ { f = 1 } END { exit !f }' "$d/SKILL.md" && bad="$bad $n(description có < >)"
+        # Lỗi đã gặp (0.0.2): description dạng plain scalar có ": " → YAML báo "nested mappings", npx skills BỎ QUA cả skill.
+        # Plain scalar (không nháy) không được chứa ": ", " #", kết thúc bằng ":", hay mở đầu bằng ký tự chỉ thị YAML.
+        awk 'NR == 1 { next } /^---/ { exit } /^description:/ { v = $0; sub(/^description:[ \t]*/, "", v)
+             if (v ~ /^["\047]/) exit 1
+             if (index(v, ": ") || index(v, " #") || v ~ /:[ \t]*$/ || v ~ /^[-?:,\[\]{}#&*!|>%@`]/) { f = 1 } }
+             END { exit !f }' "$d/SKILL.md" && bad="$bad $n(description không phải YAML hợp lệ: plain scalar có ': ' / ' #' — viết lại hoặc đặt trong nháy kép)"
     done
     if [ -n "$bad" ]; then echo "✗ skill-names:$bad"; else echo "✓ skill-names"; fi
 
