@@ -7,6 +7,7 @@
 #   sh install.sh                          # cài
 #   sh install.sh --uninstall              # gỡ link + agent + hook
 #   sh install.sh --targets claude,codex   # chỉ một số tool
+# GUARD_HOME: HOME giả, chỉ dùng khi test.
 set -u
 mode=install; targets="claude,codex,cursor"
 while [ $# -gt 0 ]; do
@@ -25,13 +26,19 @@ esac
 
 root=$(cd "$(dirname "$0")" && pwd)
 source_dir="$root/skills"
+home=${GUARD_HOME:-$HOME}   # GUARD_HOME: HOME giả, chỉ dùng khi test
+
+# Chuẩn hoá danh sách target một lần (trim, bỏ rỗng, bỏ trùng); target không hợp lệ → dừng trước khi làm gì.
+targets=$(printf '%s' "$targets" | tr ',' '\n' | awk '{ gsub(/^[ \t\r]+|[ \t\r]+$/, "") } $0 != "" && !seen[$0]++' | paste -sd, -)
+bad=$(printf '%s' "$targets" | tr ',' '\n' | grep -vxE 'claude|codex|cursor' | paste -sd, -)
+[ -z "$bad" ] || { echo "Target '$bad' không hợp lệ (dùng claude, codex, cursor)" >&2; exit 1; }
+[ -n "$targets" ] || { echo "Thiếu target (dùng claude, codex, cursor)" >&2; exit 1; }
 
 for t in $(printf '%s' "$targets" | tr ',' ' '); do
     case $t in
-        claude) dest="$HOME/.claude/skills" ;;
-        codex) dest="$HOME/.agents/skills" ;;
-        cursor) dest="$HOME/.cursor/skills" ;;
-        *) echo "Target '$t' không hợp lệ (dùng claude, codex, cursor)" >&2; continue ;;
+        claude) dest="$home/.claude/skills" ;;
+        codex) dest="$home/.agents/skills" ;;
+        cursor) dest="$home/.cursor/skills" ;;
     esac
     mkdir -p "$dest"
     # Link hỏng trỏ vào repo này (vd: tên skill cũ trước khi có tiền tố sj96-) → gỡ.
@@ -54,7 +61,9 @@ for t in $(printf '%s' "$targets" | tr ',' ' '); do
 done
 
 # Agent + hook: sinh lại bản Cursor/Codex từ nguồn rồi giao cho setup của sj96-workflow-setup (cùng đường cài như npx).
+# agents-sync lỗi → in nguyên output (các dòng ERROR) rồi dừng; thành công thì không in (danh sách WRITE dài).
 if [ "$mode" = install ]; then
-    sh "$source_dir/sj96-work-pipeline/scripts/agents-sync.sh" --root "$root" > /dev/null || { echo "agents-sync lỗi: sh $source_dir/sj96-work-pipeline/scripts/agents-sync.sh" >&2; exit 1; }
+    sync="$source_dir/sj96-work-pipeline/scripts/agents-sync.sh"
+    out=$(sh "$sync" --root "$root" 2>&1) || { printf '%s\n' "$out"; echo "agents-sync lỗi: sh $sync" >&2; exit 1; }
 fi
 sh "$source_dir/sj96-workflow-setup/scripts/setup.sh" "--$mode" --targets "$targets"

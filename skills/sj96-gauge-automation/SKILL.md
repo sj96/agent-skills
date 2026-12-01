@@ -13,7 +13,7 @@ compatibility: Cần Node.js và Gauge (plugin ts, json-report).
 ```
 `pipeline-check verify-tests` kiểm spec đó có scenario mang tag `ts-01` (ID của scenario viết thường) với ≥ 1 step.
 
-**Trong một feature** (skill `sj96-work-pipeline`): spec viết ở **bước 4 Acceptance**; `acceptance.md` ghi `Cách verify: gauge \`<spec>\`` và `freeze` đóng băng spec + mọi concept cùng thư mục — hook chặn sửa tới khi feature xong. Từ đó chỉ step implementation được sửa để scenario PASS. Kết quả cuối lấy từ báo cáo JSON của Gauge (`json-report`), `verify --stage done` đối chiếu từng tag `ts-*`.
+**Trong một feature** (skill `sj96-work-pipeline`): spec viết ở **bước 4 Acceptance**; `acceptance.md` ghi `Cách verify: gauge \`<spec>\`` và `freeze` đóng băng spec + mọi concept cùng thư mục + concept dùng chung mà spec gọi tới (kể cả gián tiếp) — hook chặn sửa tới khi feature xong. Từ đó chỉ step implementation được sửa để scenario PASS. Kết quả cuối lấy từ báo cáo JSON của Gauge (`json-report`), `verify --stage done` đối chiếu từng tag `ts-*`.
 
 ## Step implementation + concept = kho tri thức (đọc trước khi viết)
 Mọi step implementation và concept đã có là thứ **dùng lại**, không viết lặp. Trước khi viết spec mới:

@@ -69,31 +69,32 @@ function Invoke-Check {
     Write-Output "Thay đổi: https://github.com/$repo/blob/$branch/CHANGELOG.md"
 }
 
-function Get-Prop($Obj, [string]$Name, $Default) {
-    if (-not ($Obj.PSObject.Properties.Name -contains $Name)) { $Obj | Add-Member -NotePropertyName $Name -NotePropertyValue $Default }
-    $Obj.$Name
-}
+# Lệnh hook của mình: đường dẫn tới update-check.sh|.ps1 trong <tiền tố>workflow-setup/scripts/ (không theo chuỗi con).
+$UcRx = '(^|[/"'' ])[^/"'' ]*workflow-setup/scripts/update-check\.(sh|ps1)(["'' ]|$)'
 
 function Invoke-Install([bool]$Remove) {
+    # Dùng lại bộ đọc/ghi JSON cấu hình của guard-acceptance.ps1 (skill sj96-work-pipeline): JSON không hợp lệ → không ghi,
+    # ERROR, exit 1; chỉ đụng đúng hook của mình; .bak trước mỗi lần ghi. Nạp trong hàm này để không ảnh hưởng phần check.
+    $lib = Join-Path (Split-Path $skill -Parent) 'sj96-work-pipeline\scripts\guard-acceptance.ps1'
+    if (-not (Test-Path -LiteralPath $lib -PathType Leaf)) { [Console]::Error.WriteLine('Thiếu skill sj96-work-pipeline cạnh sj96-workflow-setup — cài đủ bộ skill'); exit 1 }
+    $env:GUARD_LIB = '1'; . $lib; Remove-Item Env:GUARD_LIB
+    [Console]::OutputEncoding = $Utf8
     $cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     $home_ = if ($env:GUARD_HOME) { $env:GUARD_HOME } else { $HOME }
+    $ok = $true
     foreach ($t in @($targets.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         # if thay vì switch: 'continue' trong switch chỉ thoát switch, không sang target kế tiếp.
-        if ($t -eq 'claude') { $path = Join-Path $home_ '.claude\settings.json'; $default = '{}' }
-        elseif ($t -eq 'codex') { $path = Join-Path $home_ '.codex\hooks.json'; $default = '{"hooks": {}}' }
+        if ($t -eq 'claude') { $path = Join-Path $home_ '.claude\settings.json'; $default = '{}'; $drop = $false }
+        elseif ($t -eq 'codex') { $path = Join-Path $home_ '.codex\hooks.json'; $default = '{"hooks": {}}'; $drop = $true }
         elseif ($t -eq 'cursor') { Write-Output '[cursor] bỏ qua: Cursor không có hook đầu phiên — kiểm bản mới bằng `npx skills check`'; continue }
         else { Write-Output "[$t] bỏ qua: target không hợp lệ"; continue }
-        $entry = [pscustomobject][ordered]@{ matcher = 'startup'; hooks = @([pscustomobject][ordered]@{ type = 'command'; command = $cmd }) }
-        $obj = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path, $Utf8) | ConvertFrom-Json } else { $default | ConvertFrom-Json }
-        $hooks = Get-Prop $obj 'hooks' (New-Object PSObject)
-        $list = @(Get-Prop $hooks 'SessionStart' @() | Where-Object { ($_ | ConvertTo-Json -Depth 20 -Compress) -notmatch 'update-check' })
-        if (-not $Remove) { $list += $entry }
-        $hooks.SessionStart = [object[]]$list
-        New-Item -ItemType Directory -Force (Split-Path $path -Parent) | Out-Null
-        if ((Test-Path -LiteralPath $path) -and -not (Test-Path -LiteralPath "$path.bak")) { Copy-Item -LiteralPath $path "$path.bak" }
-        [IO.File]::WriteAllText($path, ($obj | ConvertTo-Json -Depth 20) + "`n", $Utf8)
-        if ($Remove) { Write-Output "[$t] removed  update-check  $path" } else { Write-Output "[$t] hooked   update-check  $path" }
+        $entry = ConvertFrom-JsonText ('{"matcher": "startup", "hooks": [{"type": "command", "command": ' + (Format-JsonString $cmd) + '}]}')
+        if (Update-HookFile "[$t]" $path $default 'SessionStart' $entry $Remove $UcRx $drop) {
+            if ($Remove) { Write-Output "[$t] removed  update-check  $path" } else { Write-Output "[$t] hooked   update-check  $path" }
+        }
+        else { $ok = $false }
     }
+    if (-not $ok) { exit 1 }
 }
 
 if ($mode -eq 'check') { Invoke-Check } else { Invoke-Install ($mode -eq 'uninstall') }

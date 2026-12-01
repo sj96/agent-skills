@@ -7,6 +7,156 @@ Phiên bản hiện tại nằm ở `skills/sj96-workflow-setup/VERSION` — m�
 Chỉ khi user yêu cầu release mới lên `1.0.0`; sau đó theo SemVer (sửa lỗi → patch, thêm tính năng tương thích → minor, phá tương thích → major).
 Mỗi mục ghi **Added** (tạo), **Changed** (sửa), **Removed** (xoá), kèm lý do (yêu cầu của user hoặc lesson).
 
+## [0.0.2] — 2026-12-01
+
+Rà soát lỗi logic toàn bộ bộ skill và sửa mọi lỗi S1–S3 tìm được (khoảng 70 lỗi). Nguồn: user yêu cầu "rà soát xem còn các lỗi nào về mặt logic", rồi quyết định: hook shell **vá từng lỗ**, sửa **S1 + S2 + S3**, quy trình **theo đề xuất của reviewer**. Mỗi lỗi có test tự động, đã kiểm hai chiều (chạy test mới trên code cũ → FAIL; sau khi sửa → PASS).
+
+### Added — 15 pipeline mới cho `sj96-work-pipeline`
+Nguồn: user nhận xét "work-pipeline vẫn còn thiếu nhiều pipe thông thường cho nhiều loại task khác nhau" và chọn 15 loại việc. User quyết định:
+- Thiết kế UI/UX xuất ra spec Markdown + wireframe và HTML prototype.
+- Thêm agent `security-auditor`.
+- Thao tác trên môi trường thật do điều phối viên chạy sau khi user duyệt **từng lần**.
+- Việc báo cáo dùng hồ sơ nhẹ, có script kiểm.
+
+**Loại A — có triển khai** (đi đủ 8 bước, acceptance đóng băng):
+
+| Pipeline | Slug | File |
+|---|---|---|
+| Nâng cấp | `dep-` | `dependency-upgrade.md` |
+| Migration | `mig-` | `migration.md` |
+| Hạ tầng | `ops-` | `infra.md` |
+| Gỡ tính năng | `rm-` | `deprecation.md` |
+| Hiệu năng | `perf-` | `performance.md` |
+| Sửa dữ liệu | `data-` | `data-fix.md` |
+| UI từ thiết kế | `ui-` | `ui-from-design.md` |
+| Thiết kế UI/UX | `ux-` | `ux-design.md` |
+
+**Loại B — báo cáo:**
+
+| Pipeline | Slug | File |
+|---|---|---|
+| Sự cố | `inc-` | `incident.md` |
+| Release | `rel-` | `release.md` |
+| Phân tích | `req-` | `requirement-analysis.md` |
+| Review | `rv-` | `code-review.md` |
+| Kiểm thử | `run-` | `test-run.md` |
+| Audit bảo mật | `sec-` | `security-audit.md` |
+| Lập kế hoạch | `plan-` | `planning.md` |
+
+**Tài liệu:**
+- Ma trận giao việc thêm 8 hàng loại A và một bảng mới cho loại B.
+- Bảng review bắt buộc thêm các dòng mới; bảng chủ file thêm `report.md`, `prod-runs.md`, `docs/design/`.
+- 8 template mới: `report-{incident,release,code-review,test-run,security-audit,planning}.md`, `prod-runs.md`, `design-spec.md`.
+
+**`pipeline-check` (sh + ps):**
+- Nhận đủ 23 giá trị `Pipeline:`.
+- Kiểm hai chiều tiền tố slug ↔ Pipeline cho loại mới.
+- Review bắt buộc theo loại; mức ảnh hưởng hệ thống bắt buộc cho Nâng cấp, Migration, Hạ tầng, Gỡ tính năng, Sửa dữ liệu.
+- **`prod-runs.md`** (Migration, Hạ tầng, Sửa dữ liệu, Release): mỗi lần chạy trên môi trường thật một dòng, có `user duyệt <ngày>: "<nguyên văn>"`, kết quả và đối soát.
+- Lệnh mới **`verify --stage report`** cho loại B: analysis mục 1–3, report đủ mục bắt buộc và không rỗng, kiểm bảng theo loại, `reviewer-done` mới hơn report (Release: mới hơn cả `prod-runs.md`), có hạng mục work-plan. Dùng sai stage thì báo lỗi.
+
+**Quyền (`scope.conf`) và agent:**
+- Vùng mới: `prodrun` (chỉ điều phối viên ghi), `report`, `design`.
+- Agent thứ 15 `security-auditor` kèm playbook OWASP; 6 agent cũ được giao thêm việc.
+- `ui-ux-engineer` ghi được `design` và `changelog/T<n>.md`.
+- `refactor.md` không còn ôm việc nâng dependency, đã chuyển sang pipeline Nâng cấp.
+
+**Test:**
+- Section `pipes` trong conformance với 8 bước.
+- Bộ kiểm tài liệu `tests/process-pipelines.sh` (6 kiểm).
+- guard-scope tăng lên 132 case.
+- Đã kiểm hai chiều: trên code/tài liệu cũ, các kiểm mới FAIL (95 kỳ vọng script, 6/6 kiểm tài liệu, 19 + 1 case guard-scope); sau khi viết đều PASS.
+
+### Fixed — hook bảo vệ (`guard-acceptance.sh|.ps1`, `guard-scope.sh`)
+- **S1:**
+  - Đường dẫn project có dấu cách, `( ) & '`: Edit/Write tuyệt đối không còn lọt qua.
+  - Đường dẫn tiếng Việt: bản sh không còn hỏng (`cygpath` chạy với UTF-8), guard-scope không còn chặn nhầm implementer.
+  - Bản ps1 hiểu đường dẫn Git Bash `/c/...`, `/cygdrive/...`, `/mnt/...`.
+  - TAB được tách như dấu cách.
+  - Chuỗi `pipeline-check` ở bất kỳ đâu (kể cả comment) không còn miễn kiểm: chỉ miễn khi lệnh thật sự gọi script.
+  - Theo dõi được `cd` trong chuỗi lệnh, `$(...)`, backtick, `xargs`, `find -exec/-delete`, glob, biến, và thao tác cả thư mục chứa file bảo vệ.
+  - Lệnh "chỉ đọc" mà ghi được file nay bị nhận ra: `sed -Ei`/`--in-place=`/lệnh `w`, `sort -o`, `uniq in out`, `awk` ghi file.
+  - JSON tool call hỏng: trước làm bộ đọc awk **treo vô hạn** hoặc cho qua; nay chặn ngay (cả sh, ps1, guard-scope).
+- **S2:**
+  - So đường dẫn không phân biệt hoa/thường trên Windows; `/tmp` và `%TEMP%` quy về cùng một dạng.
+  - Spec đóng băng được tìm theo project của file đích, không theo cwd (đúng cả khi project lồng nhau).
+  - guard-scope nhận ra `sh -c`/`bash -c`, `[IO.File]::...`, `Copy-Item -Destination`, `cp -t`, `dd of=`, `python -c`, redirect sau lệnh gauge.
+  - Option toàn cục của git (`git -C . commit`, `git -c k=v push`) không còn vượt được lệnh cấm.
+- **S3:**
+  - `>` hoặc `|` trong ngoặc không còn bị chặn nhầm; thêm `markdownlint` vào danh sách lệnh chỉ đọc.
+  - `grep -r` hoặc `rg` không ghi đường dẫn được tính là đọc cả thư mục làm việc.
+  - Điều kiện "đã hoàn thành" (`done_at` có giá trị) thống nhất giữa hai bản.
+- **Hạn chế còn lại:** ghi trong comment đầu file (không phân tích nội dung script được chạy, `-EncodedCommand`...). Lớp chốt cuối là hash ở `freeze`/`verify done`.
+
+### Fixed — `pipeline-check` (sh + ps)
+- **S1 — báo cáo Gauge:** scenario data table có một dòng FAIL mà `verify done` vẫn PASS (sh lấy mục đầu, ps lấy mục cuối). Nay mọi mục mang tag `ts-<n>` đều phải `passed`.
+- **S2 — freeze và restart:**
+  - `freeze` không còn đóng băng lại acceptance đã bị sửa, kể cả khi dòng trạng thái được đổi về DRAFT: phải `restart`.
+  - `freeze` không còn hợp thức hoá spec/concept đã bị sửa (phải `restart`) hay lint config đã bị sửa (phải dùng `--lint-only --reason`).
+  - `restart` bản ps với đường dẫn tương đối không còn xoá bản acceptance vừa lưu trữ.
+  - Bỏ UTF-8 BOM ở mọi file đầu vào (sh).
+- **S2/S3 — `merge-changelog`:**
+  - Không còn mất dòng có BOM; tên fragment có dấu cách vẫn xử lý đúng.
+  - Dòng gộp được chèn vào trong bảng (trước đây nối vào cuối file, rơi ra ngoài bảng); không có bảng thì tự tạo.
+  - Nhận đuôi `.MD`; sắp theo số task (T2 trước T10); thư mục feature không tồn tại → lỗi.
+- **S2/S3 — `waves`:**
+  - Trạng thái chỉ nhận `todo|doing|done|blocked (...)`, không phân biệt hoa thường; phụ thuộc `t1` hay dạng khoảng `T1–T3` được nhận ra hoặc báo lỗi, không còn bị bỏ qua.
+  - Heading `###` không phải task thì reset task hiện tại.
+  - File của task lấy từ cột `Đường dẫn` (trước đây lấy backtick đầu tiên của dòng); chuẩn hoá `./`.
+  - Báo ID trùng, thiếu cột; cảnh báo (WARN) khi task không có Output.
+- **S3 — parser:**
+  - Heading trong code fence không còn cắt section.
+  - Placeholder không còn bắt nhầm `< 0`, `<br>`, autolink.
+  - `|` trong backtick và `\|` không bị tách cột.
+  - Kiểm work-plan khớp nguyên slug, không khớp chuỗi con.
+  - Đường dẫn có dấu cách trong `freeze.ini` được đọc đúng.
+  - Changelog đổi tên chỉ khác hoa/thường được xử lý đúng trên hệ thống file không phân biệt hoa/thường.
+  - Version `v08` không còn lỗi bát phân.
+- **Concept dùng chung:** concept mà spec gọi tới, kể cả gián tiếp (vd `specs/concepts/...`), giờ được đóng băng cùng spec.
+
+### Fixed — cài đặt, đồng bộ (`setup`, `install`, `update-check`, `agents-sync`)
+- **S1 — không còn làm mất cấu hình của user:**
+  - JSON cấu hình mà PowerShell 5.1 không đọc được (khoá chỉ khác hoa/thường, comment, dấu phẩy thừa) trước bị ghi thành rỗng. Nay dùng bộ đọc/ghi JSON riêng giống nhau ở sh và ps; JSON không hợp lệ thì **không ghi gì**, báo lỗi, exit 1.
+  - BOM không còn làm mất khoá; file rỗng được cài hook thật.
+  - `.bak` được tạo trước mỗi lần ghi đè (trước đây chỉ ở lần cài đầu).
+- **S1 — chỉ đụng thứ của mình:**
+  - Khi gỡ hoặc cài lại, chỉ xoá đúng hook có lệnh trỏ tới script của bộ skill; nhóm hook của user có chuỗi `update-check` giữ nguyên.
+  - Setup chỉ coi file agent là của mình khi dòng header đúng vị trí và đúng tên, nên file user tự sửa không còn bị ghi đè hay xoá.
+  - Link `~/.claude/agents/workflow` của user (vd tới dotfiles) không còn bị thay.
+- **S2:**
+  - `install.ps1 -Targets claude,codex` tách đúng danh sách; target lạ thì dừng trước khi làm gì.
+  - `agents-sync` dùng `printf` thay `echo`, nên chạy bằng dash vẫn đúng.
+  - Description trong bản sinh cho Cursor/OpenCode/Copilot ghi trong nháy kép YAML (42 file `generated/` đổi theo).
+  - Description nhiều dòng được gộp, không còn bị cắt.
+- **S3:**
+  - `--targets` có khoảng trắng được chuẩn hoá.
+  - Bản ps chạy được khi đường dẫn có `[ ]` (`-LiteralPath`, junction qua `mklink /J`).
+  - `VERSION` có BOM được đọc đúng.
+  - Gỡ không còn để lại `"hooks": {...: []}` hay `hooks.json` rỗng do setup tạo.
+  - `install.*` hiện dòng ERROR của agents-sync khi lỗi.
+- `install.*` hỗ trợ `GUARD_HOME` (HOME giả để test).
+
+### Fixed — quy trình (tài liệu, `scope.conf`, agent)
+- **S2:**
+  - Pipeline Dọn dẹp nay đi đủ cổng: analyst → test-designer → tech-lead → reviewer-plan → freeze → housekeeper xoá → reviewer-done. Trước đây không qua được `verify`.
+  - Thứ tự lập kế hoạch: solution-architect ∥ analyst (bước 3: bảng ảnh hưởng) → test-designer → analyst (task). Trước đây test-designer viết acceptance trước khi có bảng ảnh hưởng.
+- **S3 — ai làm, ai ghi:**
+  - Có vòng reviewer soát lại sau phản hồi ở checkpoint 2; rủi ro S2 được hỏi user trước `reviewer-plan`.
+  - `verifier` biết lỗi duy nhất được phép còn khi chạy `verify done` là thiếu `reviewer-done`.
+  - Spike có vùng ghi `docs/spikes/**` cho technical-consultant và solution-architect; mỗi phương án một file.
+  - File kế hoạch (analysis, acceptance, spec/concept, ADR, reviews) không ghi changelog của feature.
+  - `docs/debt.md` và `tasks.md` (sau freeze) chỉ điều phối viên ghi; agent trả mục "Debt:" trong báo cáo.
+  - Pipeline Tài liệu cần `reviewer-plan`, và test-designer viết acceptance.
+  - Pipeline Thiết kế test luôn có hồ sơ `docs/features/test-<slug>/`.
+  - Thư mục và tag spec theo `<tính năng>`, không theo slug.
+  - Test tái hiện lỗi thuộc T1, chạy sau khi analyst có luồng lỗi.
+  - Automation bước 8 giao cho test-designer.
+- **S3 — khoá luật:** `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/**`, `.github/copilot-instructions.md` vào vùng `locked` (doc-writer không sửa được luật chung).
+
+### Changed — test
+- Conformance có thêm khoảng 60 bước và các kiểm nền: `process` (14 kiểm tĩnh tài liệu), `setup` và `installer` cho từng bản ps/sh. Section mới: `frz`, `gpaths`. `guard-scope.test.sh` tăng từ 54 lên 110 case, mỗi case chạy qua `timeout 10`.
+- Thời gian chạy: khoảng 110 s, trước là 41 s. Số test nhiều gấp khoảng 2,5 lần, và máy đã bão hoà do tạo tiến trình (PowerShell/Git Bash).
+
 ## [0.0.1] — 2026-11-30
 
 Bản đầu tiên phát hành trên GitHub (`sj96/agent-skills`): 13 skill, 14 agent theo vai trò, hook bảo vệ và hook báo cập nhật,

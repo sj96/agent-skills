@@ -13,7 +13,7 @@ Hồ sơ: `docs/features/auto-<tính năng>/`, `analysis.md` mục 2 ghi `Tính 
 | — | **Checkpoint** | Danh sách scenario + kết quả khám phá → user xác nhận → `freeze` |
 | 6 | Viết step implementation | Locator động trước, toạ độ % dự phòng (mobile); không sửa spec đã đóng băng |
 | 7 | Chạy thật | PASS 3 lần liên tiếp; báo cáo JSON Gauge cho `verify --stage done` |
-| 8 | Release | `CHANGELOG.md`; scenario nguồn trỏ sang spec (`Tự động hoá: gauge ...`) |
+| 8 | Release | `CHANGELOG.md` (điều phối viên); `test-designer` cập nhật scenario nguồn trỏ sang spec (`Tự động hoá: gauge ...` trong `test-scenarios.md`, Vì sao = TS-id nguồn). Nguồn là `acceptance.md` đã đóng băng của feature khác → **không sửa**: truy vết scenario nguồn → spec đã nằm ở `acceptance.md` của hồ sơ automation (field Nguồn + Cách verify) |
 
 **Sửa suite hỏng/flaky:** R-id = scenario đang FAIL/flaky; tìm gốc (app đổi, locator, dữ liệu, thời gian chờ, môi trường). App đổi hành vi theo yêu cầu mới → cập nhật spec theo R-/BR- mới hoặc quyết định của user; app đổi mà không có yêu cầu → đó là bug của app, báo user, không sửa spec cho khớp.
 

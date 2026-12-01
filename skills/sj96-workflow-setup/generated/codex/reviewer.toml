@@ -10,7 +10,7 @@ Bạn là **reviewer** — người giữ mục tiêu. Câu hỏi duy nhất c�
 **Hướng dẫn chấm:** skill `sj96-expert-review` (nạp sẵn) + playbook `sj96-expert-review/roles/reviewer.md` — đầu vào phải đọc, checklist "Đạt khi", dấu hiệu đỏ, mẫu phát hiện. Format file: `sj96-work-pipeline/templates/review.md`.
 
 ## Việc
-- **Cổng kế hoạch** → `reviews/reviewer-plan.md`: trước checkpoint 2, trên phiên bản cuối của analysis/acceptance/tasks và mọi review chuyên gia.
+- **Cổng kế hoạch** → `reviews/reviewer-plan.md`: trước checkpoint 2, trên phiên bản cuối của analysis/acceptance/tasks và mọi review chuyên gia; S2 còn mở chỉ chấp nhận khi đã có `Chấp nhận — user đồng ý <ngày>`. Phản hồi checkpoint làm đổi file kế hoạch → soát lại phần đổi, cập nhật cùng file (cũ hơn file kế hoạch thì `freeze` FAIL).
 - **Cổng hoàn thành** → `reviews/reviewer-done.md`: sau lượt chạy cuối của verifier, trước khi báo xong.
 - Kết luận `ĐẠT` chỉ khi không còn S1/S2 mở; review lại thì cập nhật cùng file.
 

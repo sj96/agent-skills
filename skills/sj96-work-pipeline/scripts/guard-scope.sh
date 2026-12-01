@@ -6,6 +6,13 @@
 #
 #   sh guard-scope.sh --agent <tên>          đọc JSON tool call từ stdin; exit 2 + lý do ở stderr = chặn
 #   sh guard-scope.sh --agent <tên> --explain <đường dẫn>...   in vùng + quyền đọc/sửa của từng đường dẫn (debug)
+#
+# Lệnh shell được tách theo ngữ pháp shell (SHLEX của guard-acceptance.sh): ngoặc, comment, TAB, heredoc, redirect,
+# cd trong chuỗi lệnh, $(...)/backtick, sh -c/bash -c/powershell -Command/eval, xargs, find -exec/-delete, glob (khai
+# triển theo file thật), biến trong đường dẫn, thao tác cả thư mục (mọi file bên trong phải thuộc vùng được sửa).
+# Hạn chế (không phân tích): nội dung script được chạy (`node x.js`, `python x.py`, `sh x.sh`) — kể cả script vừa ghi
+# rồi chạy; mã python -c/node -e chỉ được dò tên đường dẫn trong chuỗi mã; đường dẫn có biến chỉ được xét theo phần
+# tĩnh (thư mục trước biến); -EncodedCommand của PowerShell.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 agent=""; explain=0
@@ -18,83 +25,169 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -n "$agent" ] || { echo "Dùng: guard-scope.sh --agent <tên> [--explain <đường dẫn>...]" >&2; exit 2; }
-GUARD_LIB=1 . "$HERE/guard-acceptance.sh"   # JSONFLAT, get(), TMP (+ trap dọn TMP)
+GUARD_LIB=1 . "$HERE/guard-acceptance.sh"   # JSONFLAT, SHLEX, get(), TMP (+ trap dọn TMP); awk chạy với LC_ALL=C
 SCOPE=${GUARD_SCOPE:-$HERE/../scope.conf}
 [ -f "$SCOPE" ] || { echo "BLOCKED by agent scope: không tìm thấy $SCOPE" >&2; exit 2; }
 
-# ---------- tách lệnh shell thành sự kiện "<op>\t<đường dẫn>" ----------
-# op: w = ghi, r? / l? = có thể là đọc / liệt kê (sh kiểm tồn tại rồi mới tính), r = đọc, x = lệnh cấm.
+# ---------- tách lệnh shell thành sự kiện "<op>\t<đường dẫn>[\t<từ gốc>]" ----------
+# op: w = ghi, w? = có thể ghi (sh kiểm tồn tại), r? / l? = có thể là đọc / liệt kê, wv = ghi vào đường dẫn có biến
+# (đường dẫn = thư mục tĩnh trước biến), x = lệnh cấm, f = pipeline-check fix.
 SHELLEV='
 BEGIN {
-    DELIM = "[ \t\r\n\"'\''`<>|;&(),]"
-    split("rm rmdir mv touch tee truncate unlink ln chmod chown install shred remove-item ri del erase rd move-item mi move rename-item rni ren new-item ni set-content add-content out-file clear-content", a, " "); for (i in a) WCMD[a[i]] = 1
-    split("cp copy copy-item cpi xcopy robocopy", a, " "); for (i in a) CPCMD[a[i]] = 1
+    shlexinit()
+    split("rm rmdir mv touch tee truncate unlink ln chmod chown install shred remove-item ri del erase rd move-item mi move rename-item rni ren new-item ni set-content sc add-content ac out-file clear-content clc", a, " "); for (i in a) WCMD[a[i]] = 1
+    split("cp copy copy-item cpi xcopy robocopy rsync", a, " "); for (i in a) CPCMD[a[i]] = 1
     split("ls dir gci get-childitem find tree du stat test-path", a, " "); for (i in a) LCMD[a[i]] = 1
-    split("python python3 py node perl ruby php pwsh powershell bash sh", a, " "); for (i in a) INTERP[a[i]] = 1
+    split("python python3 py node perl ruby php deno bun", a, " "); for (i in a) INTERP[a[i]] = 1
+    split("grep egrep fgrep rg", a, " "); for (i in a) GREP[a[i]] = 1
+    split("-A -B -C -m -e -f -g -t -T -j -M -d -D --glob --iglob --type --type-not --regexp --file --max-count --context --after-context --before-context --max-depth", a, " "); for (i in a) GREPV[a[i]] = 1
     split("commit push reset checkout clean restore rm mv stash rebase merge apply cherry-pick revert switch am pull", a, " "); for (i in a) GITW[a[i]] = 1
-    cmd = ENVIRON["COMMAND"]; gsub(/\|\||&&/, "\n", cmd)
-    n = split(cmd, segs, /[;|\n]/)
-    for (i = 1; i <= n; i++) seg(segs[i])
+    PIECE = "[ \t\r\n\"\047`<>|;&(),=]+"
+    BASE = ENVIRON["CWD"]
+    lexq(ENVIRON["COMMAND"], ENVIRON["FLAVOR"], 0); lexdrain()
+    for (c = 1; c <= NC; c++) seg(c)
 }
-function trim(s) { sub(/^[ \t\r\n]+/, "", s); sub(/[ \t\r\n]+$/, "", s); return s }
-function unq(s) { gsub(/^["'\'']+|["'\'']+$/, "", s); return s }
-function out(op, p) { if (p != "" && p !~ /^\$/ && p != "-") print op "\t" p }
-function seg(s,   low, w, nw, first, t, nt, j, tok, rest, k, x, last, cls) {
-    s = trim(s); if (s == "") return
-    sub(/^(\$[A-Za-z0-9_]+[ \t]*=[ \t]*|&[ \t]*|\.[ \t]+)/, "", s)
-    while (s ~ /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", s)
-    low = tolower(s)
-    if (index(low, "pipeline-check")) {
-        if (match(low, /pipeline-check[^ \t]*[ \t]+(freeze|restart|cleanup)([ \t]|$)/)) { x = trim(substr(low, RSTART, RLENGTH)); sub(/^.*[ \t]+/, "", x); out("x", "pipeline-check " x) }
-        # fix = format/sửa import trên toàn project → chỉ agent được sửa code hoặc automation.
-        if (match(low, /pipeline-check[^ \t]*[ \t]+fix([ \t]|$)/)) out("f", "pipeline-check fix")
+function out(op, p, raw) {
+    if (CWG != BASE && p !~ /^[\/\\]/ && p !~ /^[A-Za-z]:/) p = CWG "/" p   # sau cd trong cùng chuỗi lệnh
+    print op "\t" p (raw != "" ? "\t" raw : "")
+}
+function pth(op, w, isvar,   p, pre, lit) {
+    if (w == "" || w == "-" || w ~ /^[0-9]+$/ || w ~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) return
+    if (!isvar) { out(op, w); return }
+    if (op != "w" && op != "w?") return
+    # Đường dẫn có biến: xét thư mục tĩnh trước biến; biến đứng đầu → thư mục làm việc (bỏ qua nếu là thư mục gốc lúc gọi).
+    p = w; gsub(/\\/, "/", p); pre = substr(p, 1, index(p, "$") - 1); lit = pre; sub(/[^\/]*$/, "", lit)
+    if (lit == "") { if (CWG == BASE) return; lit = "." }
+    else if (lit != "/") sub(/\/$/, "", lit)
+    out("wv", lit, w)
+}
+function pcev(c, from, any,   j, w) {  # lệnh con của pipeline-check: freeze/restart/cleanup cấm, fix theo quyền
+    for (j = from; j <= NWD[c]; j++) {
+        w = tolower(WV[c, j]); if (w ~ /^-/) continue
+        if (w ~ /^(freeze|restart|cleanup)$/) out("x", "pipeline-check " w)
+        else if (w == "fix") out("f", "pipeline-check fix")
+        if (!any) return
+    }
+}
+function scls(c, k, name,   j, w) {
+    if (name in WCMD) return "w"
+    if (name in CPCMD) return "cp"
+    if (name == "mkdir" || name == "md") return ""
+    if (name == "dd") return "dd"
+    if (name == "sed" && sedw(c, k)) return "w?"
+    if (name == "perl") for (j = k + 1; j <= NWD[c]; j++) if (WV[c, j] ~ /^-[A-Za-z]*i/) return "w?"
+    if ((name == "awk" || name == "gawk") && awkw(c, k)) return "w?"
+    if (name == "sort" && sortw(c, k)) return "sort"
+    if (name == "uniq" && uniqw(c, k)) return "uniq"
+    for (j = k; j <= NWD[c]; j++) {
+        w = tolower(WV[c, j])
+        if (j > k && w ~ /^--(fix|write)(=|$)/) return "w?"
+        if (w ~ /^\[(system\.)?io\.(file|directory)\]::/) { NETJ = j; return "net" }
+    }
+    if (name in INTERP) for (j = k + 1; j <= NWD[c]; j++) if (WV[c, j] ~ /^-(c|e|r|p|-eval|[A-Za-z]*e)$/) return "code"
+    if (name in LCMD) return "l"
+    if (name in GREP) return "grep"
+    return "r"
+}
+function seg(c,   g, k, name, x, j, w, cls, dj, sc, n, pc, i, m, np, pat, rec, nop) {
+    g = CGRP[c]; if (!(g in GCUR)) GCUR[g] = GORIG[g] ? CWDOF[GORIG[g]] : BASE
+    CWG = GCUR[g]; CWDOF[c] = CWG
+    # Redirect: > >> ghi, < đọc (bỏ /dev/null, nul, $null; 2>&1 đã bỏ khi tách)
+    for (j = 1; j <= NRD[c]; j++) {
+        w = RDV[c, j]; if (tolower(w) ~ /^(\/dev\/null|nul|\$null)$/) continue
+        pth(RDO[c, j] == "w" ? "w" : "r?", w, RDVAR[c, j])
+    }
+    k = cmdword(c); if (!k) return
+    if (WVAR[c, k]) { pcev(c, k + 1, 1); for (j = k + 1; j <= NWD[c]; j++) if (WV[c, j] !~ /^-/) pth("w?", WV[c, j], WVAR[c, j]); return }
+    name = bname(WV[c, k])
+    if (name == "npx") { k = npxskip(c, k); if (!k) return; name = pkgname(WV[c, k]) }
+    x = pcscript(c, k)
+    if (x > 0) { if (bname(WV[c, x]) ~ /^pipeline-check/) pcev(c, x + 1, 0); return }
+    if (x < 0) { pcev(c, k + 1, 1); return }   # script là biến: lệnh con cấm ở bất kỳ đâu → chặn
+    if (wrapcode(c, k, name)) { lexq(WRT, WRF, c); lexdrain(); return }
+    if (name in CDCMD) {
+        for (j = k + 1; j <= NWD[c]; j++) if (WV[c, j] !~ /^-./) break
+        if (j <= NWD[c] && !WVAR[c, j] && WV[c, j] != "-") { w = WV[c, j]; GCUR[g] = (w ~ /^[\/\\]/ || w ~ /^[A-Za-z]:/) ? w : CWG "/" w }
         return
     }
-    if (index(low, "agents-sync")) return
-    nw = split(s, w, /[ \t]+/)
-    first = tolower(unq(w[1])); sub(/.*[\/\\]/, "", first); sub(/\.exe$/, "", first)
-    if (first == "gauge" || (first == "npx" && tolower(w[2]) == "gauge")) return
-    if (first == "git") { if (tolower(w[2]) in GITW) out("x", "git " tolower(w[2])); }
-    # Redirect > / >> (bỏ 2>&1, >/dev/null, >$null, > nul)
-    rest = s
-    while ((k = index(rest, ">"))) {
-        x = substr(rest, k + 1); rest = x
-        if (substr(x, 1, 1) == "&") continue
-        sub(/^>+/, "", x); sub(/^[ \t]+/, "", x); split(x, t, DELIM)
-        if (t[1] == "" && match(x, /^["'\''][^"'\'']+["'\'']/)) t[1] = substr(x, 2, RLENGTH - 2)
-        if (t[1] != "" && tolower(t[1]) !~ /^(\/dev\/null|nul|\$null)$/) out("w", t[1])
+    if (name == "gauge") return   # chạy/validate spec (redirect đã xét ở trên)
+    if (name == "git") {
+        j = gitsub(c, k); sc = tolower(WV[c, j]); if (sc in GITW) out("x", "git " sc)
+        for (i = j + 1; i <= NWD[c]; i++) if (WV[c, i] !~ /^-/) pth("r?", WV[c, i], WVAR[c, i])
+        return
     }
-    # Phân loại lệnh
-    cls = "r"
-    if (first in WCMD) cls = "w"
-    else if (first in CPCMD) cls = "cp"
-    else if (first == "mkdir" || first == "md") return
-    else if ((first == "sed" || first == "perl") && s ~ /[ \t]-(i|pi|-in-place)([^A-Za-z0-9_]|$)/) cls = "w?"
-    else if (low ~ /(^|[ \t])--(fix|write)([ \t=]|$)/) cls = "w?"
-    else if ((first in INTERP) && low ~ /[ \t]-(c|e|command)[ \t]/ && low ~ /write|set-content|add-content|out-file|remove-item|unlink|rmtree|rename|copyfile|move|\.save\(/) cls = "w?"
-    else if (first in LCMD) cls = "l"
-    # Token đường dẫn: bỏ lệnh, option (-x, --x, -Path) và phần trước dấu = của --opt=value
-    nt = split(s, t, DELIM "+"); last = ""; j0 = 0
-    for (j = 1; j <= nt; j++) {
-        tok = t[j]; if (tok == "") continue
-        if (!j0) { j0 = 1; continue }   # chính lệnh
-        if (first == "git" && tok == w[2]) continue
-        if (tok ~ /^-/) { if (tok ~ /=/) { sub(/^[^=]*=/, "", tok) } else continue }
-        if (tok == "" || tok ~ /^[0-9]+$/ || tok ~ /^[a-z]+:\/\//) continue
-        if (cls == "w") out("w", tok)
-        else if (cls == "w?") out("w?", tok)
-        else if (cls == "cp") { if (last != "") out("r?", last); last = tok }
-        else if (cls == "l") out("l?", tok)
-        else out("r?", tok)
+    if (name == "xargs" || name == "find") {   # lệnh ghi qua xargs/find: mọi đường dẫn trong cả chuỗi là đích
+        m = 0; cls = ""
+        if (name == "xargs") { for (j = k + 1; j <= NWD[c] && WV[c, j] ~ /^-/; j++) if (WV[c, j] ~ /^-[ILnPsdEa]$/) j++; if (j <= NWD[c]) m = j }
+        else for (j = k + 1; j <= NWD[c]; j++) { if (WV[c, j] == "-delete") cls = "w"; if (WV[c, j] ~ /^-(exec|execdir|ok|okdir)$/) { m = j + 1; break } }
+        if (m && m <= NWD[c]) { x = scls(c, m, bname(WV[c, m])); if (x != "r" && x != "l" && x != "grep" && x != "") cls = "w" }
+        if (cls == "") { if (m) k = m; else { for (j = k + 1; j <= NWD[c]; j++) if (WV[c, j] !~ /^-/) pth("l?", WV[c, j], WVAR[c, j]); return } }
+        else {
+            for (i = 1; i <= NC; i++) for (j = 1; j <= NWD[i]; j++) { w = WV[i, j]; if (w ~ /^-/) continue; if (index(w, "{}")) { gsub(/\{\}/, "$", w); pth("w", w, 1) } else pth("w?", w, WVAR[i, j]) }
+            pth("w", "$", 1)
+            return
+        }
+        name = bname(WV[c, k])
     }
-    if (cls == "cp" && last != "") out("w", last)
+    cls = scls(c, k, name)
+    if (cls == "") return
+    if (cls == "cp") dj = cpdest(c, k, name)
+    if (cls == "net") {   # [IO.File]::WriteAllText(đường dẫn, nội dung): chỉ các đối số đường dẫn đầu
+        m = tolower(WV[c, NETJ]); sub(/^.*::/, "", m)
+        np = (m ~ /^(copy|move|replace)/) ? 2 : 1; if (m ~ /^replace/) np = 3
+        i = 1
+        for (j = NETJ + 1; j <= NWD[c] && i <= np; j++) {
+            if (WV[c, j] ~ /^-/) continue
+            pth((m ~ /^(write|append|delete|move|copy|create|replace|open|set|encrypt|decrypt)/ && !(m ~ /^copy/ && i == 1)) ? "w" : "r?", WV[c, j], WVAR[c, j]); i++
+        }
+        return
+    }
+    if (cls == "code") {   # python -c/node -e: chuỗi mã → tên đường dẫn trong mã (có / hoặc \ → ghi, có đuôi → nếu tồn tại)
+        for (j = k + 1; j <= NWD[c]; j++) {
+            w = WV[c, j]
+            if (w ~ /^-(c|e|r|p|-eval|[A-Za-z]*e)$/ && j < NWD[c]) {
+                j++; n = split(WV[c, j], pc, PIECE)
+                for (i = 1; i <= n; i++) if (pc[i] ~ /[\/\\]/) pth("w", pc[i], 0); else if (pc[i] ~ /\.[A-Za-z0-9]+$/) pth("w?", pc[i], 0)
+                continue
+            }
+            if (w !~ /^-/) pth("r?", w, WVAR[c, j])
+        }
+        return
+    }
+    if (cls == "grep") {   # bỏ mẫu tìm; không có đường dẫn mà tìm đệ quy (rg, grep -r) → đọc cả thư mục làm việc
+        pat = 0; rec = (name == "rg"); nop = 0
+        for (j = k + 1; j <= NWD[c]; j++) {
+            w = WV[c, j]
+            if (w in GREPV) { if (w ~ /^-(e|f)$|^--(regexp|file)$/) pat = 1; j++; continue }
+            if (w ~ /^--(regexp|file)=/) { pat = 1; continue }
+            if (w ~ /^--recursive$|^--dereference-recursive$/ || w ~ /^-[A-Za-z]*[rR]/ && w !~ /^--/) rec = 1
+            if (w ~ /^-./) continue
+            if (!pat) { pat = 1; continue }
+            nop++; pth("r?", w, WVAR[c, j])
+        }
+        if (!nop && rec) pth("r?", ".", 0)
+        return
+    }
+    for (j = k + 1; j <= NWD[c]; j++) {
+        w = WV[c, j]
+        if (w ~ /^-./) { if (cls == "sort" && w ~ /^-o./) { pth("w", substr(w, 3), WVAR[c, j]); continue }
+                         if (cls == "sort" && w ~ /^(-o|--output)$/) { j++; pth("w", WV[c, j], WVAR[c, j]); continue }
+                         if (!index(w, "=")) continue; x = substr(w, 1, index(w, "=") - 1); w = substr(w, index(w, "=") + 1)
+                         if (cls == "sort" && x == "--output") { pth("w", w, WVAR[c, j]); continue } }
+        # sed: lệnh w <file> trong script → file đó bị ghi
+        if (name == "sed" && sedscriptw(w) && match(w, /[wW][ \t]+[^;}\n]+/)) { x = substr(w, RSTART + 1, RLENGTH - 1); sub(/^[ \t]+/, "", x); pth("w", x, 0); continue }
+        if (cls == "dd") { if (w ~ /^of=/) pth("w", substr(w, 4), WVAR[c, j]); else if (w ~ /^if=/) pth("r?", substr(w, 4), WVAR[c, j]); continue }
+        if (cls == "uniq") { nop++; pth(nop == 2 ? "w" : "r?", w, WVAR[c, j]); continue }
+        if (cls == "cp") { pth(j == dj ? "w" : "r?", w, WVAR[c, j]); continue }
+        pth(cls == "w" ? "w" : cls == "w?" ? "w?" : cls == "l" ? "l?" : "r?", w, WVAR[c, j])
+    }
 }
 '
 
 # ---------- quyết định ----------
 DECIDE='
 BEGIN {
-    FS = "\t"; agent = ENVIRON["AGENT"]; cwd = norm(ENVIRON["CWD"])
+    FS = "\t"; agent = ENVIRON["AGENT"]; cwd = norm(ENVIRON["CWD"]); SQ = "\047"
     # Gốc project ở cả dạng POSIX lẫn dạng ổ đĩa (Git Bash: /tmp/x và C:/Users/.../Temp/x là cùng một thư mục).
     nroot = split(ENVIRON["ROOTS"], rs, "\n"); for (i = 1; i <= nroot; i++) ROOTS[i] = lower(norm(rs[i]))
     loadconf(ENVIRON["SCOPE"], 1)
@@ -104,21 +197,24 @@ BEGIN {
     nw = split(CONF["agent." agent ".write"], a, /[ \t]*,[ \t]*/); for (i = 1; i <= nw; i++) if (a[i] != "") WRITE[trim(a[i])] = 1
     # Vùng theo thứ tự trong scope.conf; pattern: scope.conf hoặc pipeline.conf (ghi đè)
     for (z = 1; z <= NZ; z++) {
+        ZI[ZN[z]] = z
         np = split(PAT[ZN[z]], a, /[ \t]*,[ \t]*/); RN[z] = 0
         for (i = 1; i <= np; i++) {
             g = trim(a[i]); if (g == "") continue
-            if (g == "@frozen") { for (f = 1; f <= NFROZEN; f++) RX[z, ++RN[z]] = g2r(FROZEN[f]); continue }
-            RX[z, ++RN[z]] = g2r(g)
+            if (g == "@frozen") { for (f = 1; f <= NFROZEN; f++) { RX[z, ++RN[z]] = g2r(FROZEN[f]); RG[z, RN[z]] = tolower(FROZEN[f]) }; continue }
+            RX[z, ++RN[z]] = g2r(g); RG[z, RN[z]] = tolower(g)
         }
     }
+    ZI["code"] = NZ + 1
     if (ENVIRON["APPROVED"] != "") while ((getline l < ENVIRON["APPROVED"]) > 0) { l = trim(l); sub(/\r$/, "", l); if (l != "" && l !~ /^#/) APPR[lower(norm(l))] = 1 }
     ntmp = split(ENVIRON["TMPDIRS"], tm, "\n"); for (i = 1; i <= ntmp; i++) if (tm[i] != "") TMPD[lower(norm(tm[i]))] = 1
     if (ENVIRON["MODE"] == "explain") { split(ENVIRON["PATHS"], ps, "\n"); for (i in ps) if (ps[i] != "") explain(ps[i]); exit }
 }
 NOAGENT { exit }
-{ check($1, $2) }
+{ check($1, $2, $3) }
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function lower(s) { return tolower(s) }
+function shq(s,   n, a, i, o) { n = split(s, a, SQ); o = a[1]; for (i = 2; i <= n; i++) o = o SQ "\\" SQ SQ a[i]; return SQ o SQ }
 function loadconf(path, base,   l, k, key, v) {
     while ((getline l < path) > 0) {
         sub(/\r$/, "", l); l = trim(l); if (l == "" || l ~ /^#/) continue
@@ -136,7 +232,7 @@ function loadconf(path, base,   l, k, key, v) {
     close(path)
 }
 function norm(p,   n, a, i, o, k, s, lead) {
-    gsub(/\\/, "/", p)
+    gsub(/\\/, "/", p); sub(/::?\$[Dd][Aa][Tt][Aa]$/, "", p)
     if (p ~ /^[A-Za-z]:/) p = "/" tolower(substr(p, 1, 1)) substr(p, 3)
     lead = (substr(p, 1, 1) == "/") ? "/" : ""
     n = split(p, a, "/"); k = 0
@@ -193,14 +289,44 @@ function relof(low,   i) {  # → đường dẫn tương đối gốc project; 
     }
     return "\001"
 }
-function check(op, p,   abs, low, rel, z, target, dir) {
+function gunder(g, rel,   m, k, gs, rs, i) {  # glob vùng g có thể khớp file nằm dưới thư mục rel
+    if (rel == "") return 1
+    m = split(g, gs, "/"); k = split(rel, rs, "/")
+    for (i = 1; i <= k; i++) { if (i > m) return 0; if (gs[i] == "**") return 1; if (rs[i] !~ g2r(gs[i])) return 0 }
+    return 1
+}
+# Ghi/xoá cả thư mục: vùng đầu tiên (theo thứ tự scope.conf) không được sửa mà có file nằm trong thư mục. Duyệt file
+# thật (tối đa 5000); thư mục lớn hơn → thêm điều kiện theo glob vùng (glob **/tên: tìm tên đó trong thư mục).
+function dirscan(abs, rel,   cmd, l, n, z, best, fr, i, names) {
+    cmd = "find " shq(abs) " -type f 2>/dev/null | head -n 5001"; n = 0; best = ""
+    while ((cmd | getline l) > 0) {
+        if (++n > 5000) break
+        fr = relof(lower(norm(l))); if (fr == "\001") continue
+        z = zoneof(fr); if (!canwrite(z, fr) && (best == "" || ZI[z] < ZI[best])) best = z
+    }
+    close(cmd)
+    if (n <= 5000) return best
+    names = ""
+    for (z = 1; z <= NZ; z++) if (!canwrite(ZN[z], "")) for (i = 1; i <= RN[z]; i++) {
+        if (RG[z, i] ~ /^\*\*\/[^\/]+$/) { names = names (names == "" ? "" : " -o") " -iname " shq(substr(RG[z, i], 4)); continue }
+        if (gunder(RG[z, i], rel) && (best == "" || z < ZI[best])) best = ZN[z]
+    }
+    if (best == "" && names != "") {
+        cmd = "find " shq(abs) " \\(" names " \\) -print 2>/dev/null | head -n 1"
+        if ((cmd | getline l) > 0) { fr = relof(lower(norm(l))); if (fr != "\001") best = zoneof(fr) }
+        close(cmd)
+    }
+    return best
+}
+function check(op, p, raw,   abs, low, rel, z, target, dir, zz, shown) {
     if (op == "x") { block(p ": chỉ điều phối viên (session chính) được chạy — trả về điều phối viên nếu cần."); return }
     if (op == "f") { if (!canwrite("code", "") && !canwrite("automation", "")) block(p ": " agent " không được sửa `code`/`automation` — chỉ chạy `pipeline-check lint`; còn lỗi format/import → trả về điều phối viên để implementer chạy fix."); return }
-    dir = (op == "d" || op == "wd")
+    dir = (op == "d" || op == "wd" || op == "wv")
+    shown = (raw != "") ? raw : p
     abs = (p ~ /^[\/\\]/ || p ~ /^[A-Za-z]:/) ? norm(p) : norm(cwd "/" p); low = lower(abs)
     rel = relof(low)
     if (rel == "\001") {
-        if ((op == "w" || op == "wd") && !istmp(low)) block(p ": ngoài project — " agent " chỉ được ghi trong project (theo phạm vi) hoặc thư mục tạm.")
+        if ((op == "w" || op == "wd" || op == "wv") && !istmp(low)) block(shown ": ngoài project — " agent " chỉ được ghi trong project (theo phạm vi) hoặc thư mục tạm.")
         else if ((op == "r" || op == "d") && secretname(low)) block(p ": file bí mật — không agent nào được đọc.")
         return
     }
@@ -211,7 +337,11 @@ function check(op, p,   abs, low, rel, z, target, dir) {
         if (!canread(z)) block(p ": vùng `" z "` — " agent " chỉ được đọc: " (("*" in READ) ? "mọi vùng trừ secret" : CONF["agent." agent ".read"]) ". Cần thông tin ở vùng này → trả về điều phối viên.")
         return
     }
-    if (!canwrite(z, rel)) block(p ": vùng `" z "` — " agent " chỉ được sửa: " CONF["agent." agent ".write"] ". Cần sửa ở vùng này → dừng, trả về điều phối viên (file nào, vì sao).")
+    if (!canwrite(z, rel)) { block(shown ": vùng `" z "` — " agent " chỉ được sửa: " CONF["agent." agent ".write"] ". Cần sửa ở vùng này → dừng, trả về điều phối viên (file nào, vì sao)."); return }
+    if (op == "wd" || op == "wv") {
+        zz = dirscan(abs, rel)
+        if (zz != "") block(shown ": thư mục chứa file vùng `" zz "` — " agent " chỉ được sửa: " CONF["agent." agent ".write"] ". Cần sửa ở vùng này → dừng, trả về điều phối viên (file nào, vì sao).")
+    }
 }
 function explain(p,   abs, low, rel, z) {
     abs = (p ~ /^[\/\\]/ || p ~ /^[A-Za-z]:/) ? norm(p) : norm(cwd "/" p); low = lower(abs)
@@ -224,11 +354,13 @@ function explain(p,   abs, low, rel, z) {
 
 # ---------- chuẩn bị ngữ cảnh ----------
 # Hook chạy trước MỌI lệnh gọi tool của agent → hạn chế tạo tiến trình (Git Bash trên Windows: ~30–50 ms mỗi tiến trình).
+# cygpath chạy với LC_ALL=C.UTF-8: guard-acceptance.sh export LC_ALL=C cho awk, cygpath dưới C làm hỏng tên tiếng Việt.
 WINDRIVE=""; command -v cygpath >/dev/null 2>&1 && WINDRIVE=1
+TAB=$(printf '\t')
 
 context() {  # $1 = cwd
     cwd=$1
-    case $cwd in [A-Za-z]:*|*\\*) [ -n "$WINDRIVE" ] && cwd=$(cygpath -u "$cwd" 2>/dev/null || printf '%s' "$cwd") ;; esac
+    case $cwd in [A-Za-z]:*|*\\*) [ -n "$WINDRIVE" ] && cwd=$(LC_ALL=C.UTF-8 cygpath -u "$cwd" 2>/dev/null || printf '%s' "$cwd") ;; esac
     case $cwd in /*) ;; *) cwd=$(cd "$cwd" 2>/dev/null && pwd || printf '%s' "$cwd") ;; esac
     root=$cwd; d=$cwd
     while [ -n "$d" ] && [ "$d" != / ]; do [ -f "$d/docs/pipeline.conf" ] && { root=$d; break; }; d=${d%/*}; done
@@ -242,7 +374,7 @@ ${TMP:-}"
     # Git Bash gắn /tmp vào ...\AppData\Local\Temp: gốc project ở đó cần thêm dạng ổ đĩa để so đường dẫn kiểu C:/...
     ROOTS=$root
     case $root in /tmp*) [ -n "$WINDRIVE" ] && ROOTS="$root
-$(cygpath -m "$root" 2>/dev/null)" ;; esac
+$(LC_ALL=C.UTF-8 cygpath -m "$root" 2>/dev/null)" ;; esac
     AGENT=$agent; CWD=$cwd; PCONF=$pconf; APPROVED=$approved; TMPDIRS=$tmpdirs
     export AGENT ROOTS CWD SCOPE PCONF APPROVED TMPDIRS
 }
@@ -257,23 +389,44 @@ fi
 awk "$JSONFLAT" | D=$TMP awk -F '\t' '
     BEGIN { split("tool_name cwd tool_input\034.file_path tool_input\034.path tool_input\034.notebook_path tool_input\034.command tool_input\034.working_directory", k, " ")
             split("tool cwd fp path nb cmd wd", n, " "); for (i in k) K["." k[i]] = n[i] }
-    ($1 in K) && $2 == "s" { v = $0; sub(/^[^\t]*\t[^\t]*\t/, "", v); gsub(/\001/, "\n", v); if (K[$1] == "tool") v = tolower(v)
-                             f = ENVIRON["D"] "/x." K[$1]; printf "%s", v > f; close(f) }'
+    ($1 in K) && $2 == "s" { v = $0; sub(/^[^\t]*\t[^\t]*\t/, "", v); gsub(/\001/, "\n", v); gsub(/\002/, "\t", v); if (K[$1] == "tool") v = tolower(v)
+                             f = ENVIRON["D"] "/x." K[$1]; printf "%s", v > f; close(f) }
+    $2 == "E" { f = ENVIRON["D"] "/x.err"; printf "1" > f; close(f) }'
 val() { [ -f "$TMP/x.$1" ] && cat "$TMP/x.$1"; }
 tool=""; [ -f "$TMP/x.tool" ] && read -r tool < "$TMP/x.tool"
+if [ -f "$TMP/x.err" ] || [ -z "$tool" ]; then
+    printf 'BLOCKED by agent scope (%s, sj96-work-pipeline/scope.conf):\nJSON tool call không đọc được (JSON hỏng hoặc thiếu tool_name) — chặn để an toàn.\n' "$agent" >&2
+    exit 2
+fi
 c=""; [ -f "$TMP/x.cwd" ] && read -r c < "$TMP/x.cwd"
 [ -n "$c" ] || { [ -f "$TMP/x.wd" ] && read -r c < "$TMP/x.wd"; }
 [ -n "$c" ] || c=.
 context "$c"
 
-resolve() {  # "<op>\t<p>" có dấu ? → kiểm tồn tại; w → wd nếu là thư mục
-    while IFS="$(printf '\t')" read -r op p; do
+resolve() {  # "<op>\t<p>[\t<từ gốc>]": glob → khai triển theo file thật; r?/l?/w? → kiểm tồn tại; w → wd nếu là thư mục
+    while IFS="$TAB" read -r op p raw; do
         q=$p
         case $q in *\\*) q=$(printf '%s' "$q" | tr '\\' '/') ;; esac
-        case $q in /*) ;; [A-Za-z]:*) [ -n "$WINDRIVE" ] && q=$(cygpath -u "$q" 2>/dev/null || printf '%s' "$q") ;; *) q="$cwd/$q" ;; esac
+        case $q in /*) ;; [A-Za-z]:*) [ -n "$WINDRIVE" ] && q=$(LC_ALL=C.UTF-8 cygpath -u "$q" 2>/dev/null || printf '%s' "$q") ;; *) q="$cwd/$q" ;; esac
+        case $op in x|f|wv) printf '%s\t%s\t%s\n' "$op" "$p" "$raw"; continue ;; esac
+        case $p in
+            *'*'*|*'?'*|*'['*)   # glob: khai triển (IFS rỗng: không tách theo dấu cách); không khớp gì → giữ nguyên
+                IFS=; set +f; hit=0
+                for m in $q; do
+                    [ -e "$m" ] || continue; hit=1
+                    case $op in
+                        'r?') if [ -d "$m" ]; then printf 'd\t%s\n' "$m"; else printf 'r\t%s\n' "$m"; fi ;;
+                        'l?') [ -d "$m" ] && printf 'l\t%s\n' "$m" || printf 'r\t%s\n' "$m" ;;
+                        *) if [ -d "$m" ]; then printf 'wd\t%s\n' "$m"; else printf 'w\t%s\n' "$m"; fi ;;
+                    esac
+                done
+                unset IFS
+                [ "$hit" = 1 ] && continue
+                case $op in 'r?'|'l?') printf 'r\t%s\n' "$p" ;; *) printf 'w\t%s\n' "$p" ;; esac
+                continue ;;
+        esac
         case $op in
             'r?'|'l?')
-                case $p in *'*'*|*'?'*) printf 'r\t%s\n' "$p"; continue ;; esac
                 if [ -d "$q" ]; then if [ "$op" = 'l?' ]; then printf 'l\t%s\n' "$p"; else printf 'd\t%s\n' "$p"; fi
                 elif [ -e "$q" ]; then printf 'r\t%s\n' "$p"; fi ;;
             'w?') if [ -d "$q" ]; then printf 'wd\t%s\n' "$p"; elif [ -e "$q" ]; then printf 'w\t%s\n' "$p"; fi ;;
@@ -288,7 +441,7 @@ case $tool in
     grep) p=$(val path); [ -n "$p" ] || p=.; printf 'r?\t%s\n' "$p" | resolve ;;
     edit|write|multiedit) printf 'w\t%s\n' "$(val fp)" ;;
     notebookedit) printf 'w\t%s\n' "$(val nb)" ;;
-    bash|powershell) COMMAND=$(val cmd) awk "$SHELLEV" | resolve ;;
+    bash|powershell) fl=sh; [ "$tool" = powershell ] && fl=ps; COMMAND=$(val cmd) FLAVOR=$fl awk "$SHLEX$SHELLEV" | resolve ;;
     *) : ;;
 esac > "$TMP/events"
 

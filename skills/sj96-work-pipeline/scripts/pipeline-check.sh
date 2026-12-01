@@ -4,6 +4,7 @@
 #
 # Dùng:
 #   sh pipeline-check.sh verify  <feature-dir> --stage plan|done
+#   sh pipeline-check.sh verify  <feature-dir> --stage report     (việc loại B — đầu ra là báo cáo: report.md)
 #   sh pipeline-check.sh freeze  <feature-dir> [--lint-only --reason "<user đồng ý gì>"]
 #   sh pipeline-check.sh restart <feature-dir> --reason "<scenario nào không thể đạt, vì sao>"
 #   sh pipeline-check.sh cleanup <feature-dir>
@@ -52,10 +53,26 @@ writable() { [ -w "$1" ]; }
 AWKLIB='
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function E(name, line, msg) { if (line > 0) print name ":" line ": " msg; else print name ": " msg }
-function load(f, path,   line) {
+# Bỏ UTF-8 BOM ở dòng đầu file (bản PowerShell đọc bằng ReadAllLines đã tự bỏ).
+function nobom(s) { sub(/^\357\273\277/, "", s); return s }
+# Nạp file vào L[f, 1..N[f]]; FN[f, i] = 1 nếu dòng i thuộc code fence (``` hoặc ~~~, kể cả dòng mở/đóng):
+# heading trong fence không phải heading.
+function load(f, path,   line, t, fc, fl) {
     N[f] = 0
     if (path == "") return 0
-    while ((getline line < path) > 0) { sub(/\r$/, "", line); N[f]++; L[f, N[f]] = line }
+    fc = ""
+    while ((getline line < path) > 0) {
+        sub(/\r$/, "", line); if (!N[f]) line = nobom(line)
+        N[f]++; L[f, N[f]] = line
+        t = line; sub(/^[ \t]+/, "", t)
+        if (fc == "") {
+            FN[f, N[f]] = 0
+            if (match(t, /^(```+|~~~+)/)) { fc = substr(t, 1, 1); fl = RLENGTH; FN[f, N[f]] = 1 }
+        } else {
+            FN[f, N[f]] = 1
+            if (match(t, "^" (fc == "~" ? "~" : "`") "+") && RLENGTH >= fl && trim(substr(t, RLENGTH + 1)) == "") fc = ""
+        }
+    }
     close(path); LOADED[f] = 1; return 1
 }
 # Số dấu # đầu dòng nếu là heading (theo sau là space/tab), ngược lại 0.
@@ -63,29 +80,48 @@ function hashes(line,   k) {
     if (match(line, /^#+/)) { k = RLENGTH; if (substr(line, k + 1, 1) ~ /[ \t]/) return k }
     return 0
 }
+# Heading cấp level của file f ở dòng i (ngoài code fence), 0 nếu không phải.
+function hd(f, i) { return FN[f, i] ? 0 : hashes(L[f, i]) }
 function is_heading(line, level, title,   rest) {
     if (hashes(line) != level) return 0
     rest = line; sub(/^#+[ \t]+/, "", rest)
     return index(rest, title) == 1
 }
 function section(f, title, level,   i, j, h) {
-    for (i = 1; i <= N[f]; i++) if (is_heading(L[f, i], level, title)) {
-        for (j = i + 1; j <= N[f]; j++) { h = hashes(L[f, j]); if (h >= 1 && h <= level) break }
+    for (i = 1; i <= N[f]; i++) if (!FN[f, i] && is_heading(L[f, i], level, title)) {
+        for (j = i + 1; j <= N[f]; j++) { h = hd(f, j); if (h >= 1 && h <= level) break }
         SS = i; SE = j; return 1
     }
     return 0
 }
 function block_end(f, i, maxlevel,   j, h) {
-    for (j = i + 1; j <= N[f]; j++) { h = hashes(L[f, j]); if (h >= 1 && h <= maxlevel) return j }
+    for (j = i + 1; j <= N[f]; j++) { h = hd(f, j); if (h >= 1 && h <= maxlevel) return j }
     return N[f] + 1
 }
-function cells(line, arr,   t, raw, n, i) {
+# Ô của dòng bảng: tách theo | nhưng không tách | trong code span (cặp backtick cùng độ dài) và \| (GFM, thành |).
+# Code span không đóng → tách lại không xét backtick.
+function cells(line, arr,   t, n) {
     t = trim(line)
     if (substr(t, 1, 1) != "|") return -1
-    while (substr(t, 1, 1) == "|") t = substr(t, 2)
-    while (length(t) && substr(t, length(t), 1) == "|") t = substr(t, 1, length(t) - 1)
-    n = split(t, raw, "|")
-    for (i = 1; i <= n; i++) arr[i] = trim(raw[i])
+    n = cells_scan(t, arr, 1)
+    if (n < 0) n = cells_scan(t, arr, 0)
+    return n
+}
+function cells_scan(t, arr, usecode,   n, i, c, cur, code, run, sep, len) {
+    split("", arr); n = 0; cur = ""; code = 0; sep = 1; len = length(t)
+    for (i = 2; i <= len; i++) {
+        c = substr(t, i, 1); sep = 0
+        if (c == "\\" && substr(t, i + 1, 1) == "|") { cur = cur "|"; i++; continue }
+        if (c == "`" && usecode) {
+            run = 1; while (substr(t, i + run, 1) == "`") run++
+            if (!code) code = run; else if (code == run) code = 0
+            cur = cur substr(t, i, run); i += run - 1; continue
+        }
+        if (c == "|" && !code) { arr[++n] = trim(cur); cur = ""; sep = 1; continue }
+        cur = cur c
+    }
+    if (code) return -1
+    if (!sep) arr[++n] = trim(cur)
     return n
 }
 function is_sep(arr, n,   i) {
@@ -115,15 +151,25 @@ function field(f, s, e, name,   i, k, p) {
     for (i = s; i < e; i++) { k = index(L[f, i], p); if (k) return trim(substr(L[f, i], k + length(p))) }
     return "\001"
 }
-function placeholders(f, name,   i, fence, s, v, inner) {
-    fence = 0
+# Placeholder = chỗ trống dạng template <…> dài 2–80 byte, ngoài code fence và inline code: ngay sau < là chữ cái
+# (ASCII hoặc ký tự ngoài ASCII, vd <tên>, <Mô tả ...>, <ĐẠT | CHƯA ĐẠT>) hoặc đúng <...>. Không tính: < 0 hoặc >,
+# thẻ HTML đã biết (<br>, <b>, <sup>, <details open>...), autolink (<https://...>), comment <!-- -->.
+function is_ph(x,   n) {
+    if (x == "...") return 1
+    if (substr(x, 1, 1) !~ /[A-Za-z\200-\377]/) return 0
+    if (x ~ /^[A-Za-z][A-Za-z0-9+.-]*:[^ \t]*$/) return 0
+    n = tolower(x); sub(/[ \t\/].*$/, "", n)
+    return n !~ /^(a|abbr|b|blockquote|br|center|cite|code|dd|del|details|div|dl|dt|em|font|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|small|span|strong|sub|summary|sup|table|tbody|td|th|thead|tr|u|ul|var)$/
+}
+# Giá trị lựa chọn của field: bỏ comment <!-- --> và phần ghi chú sau " —" hoặc " (".
+function optval(v) { if (v == "\001") return ""; sub(/[ \t]*<!--.*$/, "", v); v = trim(v); sub(/[ \t]+(—|\().*$/, "", v); return v }
+function placeholders(f, name,   i, s, v, inner) {
     for (i = 1; i <= N[f]; i++) {
-        if (substr(trim(L[f, i]), 1, 3) == "```") { fence = !fence; continue }
-        if (fence) continue
+        if (FN[f, i]) continue
         s = L[f, i]; gsub(/`[^`]*`/, "", s)
         while (match(s, /<[^<>]+>/)) {
             v = substr(s, RSTART, RLENGTH); inner = RLENGTH - 2
-            if (inner >= 2 && inner <= 80 && substr(v, 1, 4) != "<!--") { E(name, i, "placeholder chưa điền: " v); break }
+            if (inner >= 2 && inner <= 80 && is_ph(substr(v, 2, inner))) { E(name, i, "placeholder chưa điền: " v); break }
             s = substr(s, RSTART + RLENGTH)
         }
     }
@@ -164,6 +210,7 @@ BEGIN {
         if (LOADED["c"]) check_acceptance()
         exit
     }
+    if (stage == "report") { load("r", ENVIRON["F_R"]); check_report(); exit }
     if (LOADED["a"]) check_analysis()
     if (LOADED["c"]) check_acceptance()
     if (LOADED["t"]) check_tasks()
@@ -206,7 +253,9 @@ function check_impact(   i, c, n, tok, j, ids) {
 function normop(s) { s = trim(s); gsub(/xóa/, "xoá", s); return s }
 # Mỗi thay đổi thực tế phải: thuộc task có thật, đúng thao tác, có nguồn truy ngược; khớp kế hoạch task;
 # và khớp ổ đĩa (tạo/sửa → file còn, xoá → file không còn; tính theo thao tác cuối cùng của mỗi file).
-function check_changelog(   ct, co, cp, cw, k, tid, op, p, why, key, logged, last, order, n, j, s, path, line, r, exists) {
+# Hệ thống file không phân biệt hoa/thường (FSCI = 1: Windows, macOS mặc định) → so đường dẫn không phân biệt hoa/thường
+# (chữ ASCII), để đổi tên chỉ khác hoa/thường (xoá src/Foo.ts + tạo src/foo.ts) không bị báo "file vẫn còn".
+function check_changelog(   ct, co, cp, cw, k, tid, op, p, why, key, logged, last, order, n, j, s, path, line, r, exists, pk, disp) {
     table("l", 1, N["l"] + 1)
     ct = col("Task"); co = col("Thao tác"); cp = col("Đường dẫn"); cw = col("Vì sao"); n = 0
     for (k = 1; k <= TRn; k++) {
@@ -222,23 +271,101 @@ function check_changelog(   ct, co, cp, cw, k, tid, op, p, why, key, logged, las
             E("changelog.md", TRl[k], op " " p ": scenario chỉ được sửa/xoá khi yêu cầu thay đổi — ghi R-/BR-/TS- hoặc \047user yêu cầu|quyết định|đồng ý ...\047 ở cột Vì sao (không sửa vì test không pass)")
         key = tid "|" op "|" p; logged[key] = 1
         if (!(key in PLAN) && index(why, "Phát sinh") == 0) E("changelog.md", TRl[k], op " " p " ngoài kế hoạch " tid " — ghi \047Phát sinh: <lý do>\047 ở cột Vì sao")
-        if (!(p in last)) order[++n] = p
-        last[p] = op
+        pk = ENVIRON["FSCI"] ? tolower(p) : p
+        if (!(pk in last)) order[++n] = pk
+        last[pk] = op; disp[pk] = p
     }
     for (j = 1; j <= NPLAN; j++) if (!(PLANORD[j] in logged)) { split(PLANORD[j], s, "|"); E("changelog.md", 0, s[1] " kế hoạch " s[2] " " s[3] " chưa có trong changelog") }
     if (ENVIRON["ROOT"] == "") return
     for (j = 1; j <= n; j++) {
-        p = order[j]; path = ENVIRON["ROOT"] "/" p
-        if (last[p] != "xoá" && ENVIRON["COUT"] != "") print p > ENVIRON["COUT"]
+        pk = order[j]; p = disp[pk]; path = ENVIRON["ROOT"] "/" p
+        if (last[pk] != "xoá" && ENVIRON["COUT"] != "") print p > ENVIRON["COUT"]
         r = (getline line < path); close(path); exists = (r >= 0)
-        if (last[p] == "xoá" && exists) E(p, 0, "changelog ghi xoá nhưng file vẫn còn")
-        else if (last[p] != "xoá" && !exists) E(p, 0, "changelog ghi " last[p] " nhưng file không tồn tại")
+        if (last[pk] == "xoá" && exists) E(p, 0, "changelog ghi xoá nhưng file vẫn còn")
+        else if (last[pk] != "xoá" && !exists) E(p, 0, "changelog ghi " last[pk] " nhưng file không tồn tại")
     }
 }
 # Mục có nội dung thật: ít nhất 1 dòng không trống, không phải gạch đầu dòng rỗng, không phải heading.
 function filled(f, s, e,   i, t) {
     for (i = s + 1; i < e; i++) { t = trim(L[f, i]); if (t != "" && t != "-" && substr(t, 1, 1) != "#") return 1 }
     return 0
+}
+# Mục báo cáo có nội dung thật: dòng chữ (không tính heading, gạch đầu dòng rỗng, comment <!-- -->) hoặc dòng dữ liệu
+# bảng có ô không rỗng — header bảng không tính (bảng template chưa điền là mục rỗng).
+function has_content(f, s, e,   i, t, c, n, j, inc, hdr) {
+    inc = 0; hdr = 0
+    for (i = s + 1; i < e; i++) {
+        t = trim(L[f, i])
+        if (inc) { if (index(t, "-->")) inc = 0; continue }
+        if (substr(t, 1, 4) == "<!--") { if (!index(t, "-->")) inc = 1; continue }
+        split("", c); n = cells(L[f, i], c)
+        if (n >= 0) {
+            if (is_sep(c, n)) continue
+            if (!hdr) { hdr = 1; continue }
+            for (j = 1; j <= n; j++) if (c[j] != "") return 1
+            continue
+        }
+        hdr = 0
+        if (t == "" || t == "-" || substr(t, 1, 1) == "#") continue
+        return 1
+    }
+    return 0
+}
+function row_empty(k,   j) { for (j = 1; j <= TRcn[k]; j++) if (TRc[k, j] != "") return 0; return 1 }
+# Việc loại B — đầu ra là báo cáo (verify --stage report): analysis.md chỉ cần mục 1–3 (Phân tích: đầy đủ như verify
+# plan); report.md đủ các mục ## bắt buộc của loại, mỗi mục có nội dung, không còn placeholder; vài mục phải là bảng.
+function check_report(   n, s, nm, i, req, sec, k, c, v, j, cols) {
+    if (LOADED["a"]) {
+        if (ENVIRON["PIPE0"] == "Phân tích") check_analysis()
+        else {
+            placeholders("a", "analysis.md")
+            n = split("1. Mục tiêu|2. Phạm vi|3. ", s, "|"); split("1. Mục tiêu|2. Phạm vi|3. Góc nhìn người dùng", nm, "|")
+            for (i = 1; i <= n; i++) {
+                if (!section("a", s[i], 2)) E("analysis.md", 0, "thiếu mục \047## " nm[i] "\047" (i == 3 ? " (người đọc báo cáo: ai đọc, đọc để quyết định gì)" : ""))
+                else if (!has_content("a", SS, SE)) E("analysis.md", SS, "mục \047" nm[i] "\047 trống")
+            }
+            check_scope_fields()
+        }
+    }
+    if (!LOADED["r"]) return
+    if (PIPE == "Sự cố") req = "Tóm tắt|Ảnh hưởng|Timeline|Root cause|Giảm nhẹ|Action items"
+    else if (PIPE == "Release") req = "Phạm vi|Regression|Go/No-go|Triển khai|Theo dõi sau triển khai|Rollback"
+    else if (PIPE == "Review") req = "Phạm vi review|Phát hiện|Kết luận"
+    else if (PIPE == "Kiểm thử") req = "Build và môi trường|Phạm vi|Kết quả|Lỗi|Đề xuất go/no-go"
+    else if (PIPE == "Audit bảo mật") req = "Phạm vi|Phương pháp|Phát hiện|Kết luận"
+    else if (PIPE == "Lập kế hoạch") req = "Hạng mục|Ước lượng|Phụ thuộc|Rủi ro"
+    else return
+    placeholders("r", "report.md")
+    n = split(req, s, "|")
+    for (i = 1; i <= n; i++) {
+        if (!section("r", s[i], 2)) { E("report.md", 0, "thiếu mục \047## " s[i] "\047 (bắt buộc cho Pipeline " PIPE ")"); continue }
+        if (!has_content("r", SS, SE)) { E("report.md", SS, "mục \047" s[i] "\047 trống"); continue }
+        sec = SS; table("r", SS, SE)
+        if (PIPE == "Sự cố" && s[i] == "Action items") {
+            c = col("Hạng mục")
+            if (!THn || !c) { E("report.md", sec, "mục \047Action items\047 phải là bảng có cột \047Hạng mục\047"); continue }
+            for (k = 1; k <= TRn; k++) if (!row_empty(k) && cell(k, c) == "") E("report.md", TRl[k], "action item thiếu \047Hạng mục\047")
+        }
+        else if ((PIPE == "Review" || PIPE == "Audit bảo mật") && s[i] == "Phát hiện") {
+            c = col("Mức")
+            if (!THn || !c) { E("report.md", sec, "mục \047Phát hiện\047 phải là bảng có cột \047Mức\047 (S1–S4)"); continue }
+            for (k = 1; k <= TRn; k++) if (!row_empty(k) && cell(k, c) !~ /^S[1-4]$/) E("report.md", TRl[k], "mức \047" cell(k, c) "\047 không hợp lệ (S1–S4)")
+        }
+        else if (PIPE == "Review" && s[i] == "Kết luận") {
+            v = optval(field("r", sec, SE, "Kết luận"))
+            if (v != "ĐẠT" && v != "CHƯA ĐẠT") E("report.md", sec, "mục \047Kết luận\047 thiếu \047**Kết luận:** ĐẠT | CHƯA ĐẠT\047")
+        }
+        else if (PIPE == "Kiểm thử" && s[i] == "Kết quả") {
+            if (!THn) { E("report.md", sec, "mục \047Kết quả\047 phải là bảng có cột \047PASS\047, \047FAIL\047, \047BLOCKED\047"); continue }
+            split("PASS|FAIL|BLOCKED", cols, "|")
+            for (j = 1; j <= 3; j++) if (!col(cols[j])) E("report.md", sec, "bảng \047Kết quả\047 thiếu cột \047" cols[j] "\047")
+        }
+        else if (PIPE == "Lập kế hoạch" && s[i] == "Ước lượng") {
+            c = col("Căn cứ")
+            if (!THn || !c) { E("report.md", sec, "mục \047Ước lượng\047 phải là bảng có cột \047Căn cứ\047"); continue }
+            for (k = 1; k <= TRn; k++) if (!row_empty(k) && cell(k, c) == "") E("report.md", TRl[k], "ước lượng \047" TRc[k, 1] "\047 thiếu \047Căn cứ\047")
+        }
+    }
 }
 # Trải nghiệm thực tế của người dùng: hiện tại (quan sát thật, có bằng chứng) và mong muốn — từng thao tác người dùng
 # làm, thấy gì, trải nghiệm ra sao. Việc không có người dùng thao tác ghi '\''Không áp dụng — <lý do>'\''.
@@ -269,6 +396,7 @@ function check_system_impact(slug,   sec, ac, lc, ec, k, j, n, asp, lv, a, known
     split("Thấp|Trung bình|Cao|Nghiêm trọng", levels, "|")
     if (!section("a", "Mức độ ảnh hưởng hệ thống", 3)) {
         if (index(slug, "bug-") == 1 || index(slug, "refactor-") == 1 || PIPE == "Sửa lỗi" || PIPE == "Refactor" || PIPE == "Dọn dẹp") E("analysis.md", 0, "thiếu mục \047### Mức độ ảnh hưởng hệ thống\047 (bắt buộc cho sửa lỗi/refactor/dọn dẹp)")
+        else if (PIPE == "Nâng cấp" || PIPE == "Migration" || PIPE == "Hạ tầng" || PIPE == "Gỡ tính năng" || PIPE == "Sửa dữ liệu") E("analysis.md", 0, "thiếu mục \047### Mức độ ảnh hưởng hệ thống\047 (bắt buộc cho Pipeline " PIPE ")")
         return
     }
     sec = SS; table("a", SS, SE); ac = col("Khía cạnh"); lc = col("Mức"); ec = col("Căn cứ"); max = 0
@@ -411,24 +539,46 @@ function check_analysis(   n, i, s, sec, ac, ans, k, id, ch, ev, hd, st, ok, nc,
     }
     need_reviews()
 }
-# Giá trị lựa chọn của field: bỏ comment <!-- --> và phần ghi chú sau " —" hoặc " (".
-function optval(v) { if (v == "\001") return ""; sub(/[ \t]*<!--.*$/, "", v); v = trim(v); sub(/[ \t]+(—|\().*$/, "", v); return v }
+# Pipeline hợp lệ ở mục 2 (đúng chữ của hợp đồng pipeline): 8 loại gốc + loại A mới (có triển khai, đi đủ 8 bước) +
+# loại B (đầu ra là báo cáo, kiểm bằng verify --stage report).
+# PFX: tiền tố slug ↔ Pipeline. Hai mục đầu (bug-, refactor-) chỉ một chiều (slug có tiền tố → đúng Pipeline); các mục
+# sau hai chiều (Pipeline loại mới cũng bắt buộc slug đúng tiền tố). Tiền tố chỉ khớp ở đầu slug (rm-, ui-, rv-...).
+function pipe_lists() {
+    PIPES_B = "Sự cố|Release|Phân tích|Review|Kiểm thử|Audit bảo mật|Lập kế hoạch"
+    PIPES = "Feature|Sửa lỗi|Refactor|Tài liệu|Thiết kế test|Automation|Spike|Dọn dẹp|Nâng cấp|Migration|Hạ tầng|Gỡ tính năng|Hiệu năng|Sửa dữ liệu|UI từ thiết kế|Thiết kế UI/UX|" PIPES_B
+    PIPELIST = PIPES; gsub(/\|/, " | ", PIPELIST)
+    PFX = "bug-=Sửa lỗi|refactor-=Refactor|dep-=Nâng cấp|mig-=Migration|ops-=Hạ tầng|rm-=Gỡ tính năng|perf-=Hiệu năng|data-=Sửa dữ liệu|ui-=UI từ thiết kế|ux-=Thiết kế UI/UX|inc-=Sự cố|rel-=Release|req-=Phân tích|rv-=Review|run-=Kiểm thử|sec-=Audit bảo mật|plan-=Lập kế hoạch"
+}
 # Mục 2: loại việc (pipeline) và hai cờ quyết định chuyên gia nào phải review kế hoạch.
-function check_scope_fields(   sec, ok, n, a, j) {
+# Việc loại B (verify --stage report, trừ Phân tích): chỉ bắt buộc Pipeline; Tính năng có thì phải là slug.
+function check_scope_fields(   sec, ok, n, a, j, slug, np, pp, k, pre, pv, hit, light) {
     if (!section("a", "2. Phạm vi", 2)) return
-    sec = SS
+    sec = SS; slug = ENVIRON["SLUG"]; pipe_lists()
     PIPE = optval(field("a", SS, SE, "Pipeline")); UIUX = optval(field("a", SS, SE, "Đổi UI/UX")); TECH = optval(field("a", SS, SE, "Công nghệ mới"))
-    n = split("Feature|Sửa lỗi|Refactor|Tài liệu|Thiết kế test|Automation|Spike|Dọn dẹp", a, "|"); ok = 0
+    n = split(PIPES, a, "|"); ok = 0
     for (j = 1; j <= n; j++) if (PIPE == a[j]) ok = 1
-    if (PIPE == "") E("analysis.md", sec, "mục 2 thiếu \047Pipeline\047 (Feature | Sửa lỗi | Refactor | Tài liệu | Thiết kế test | Automation | Spike | Dọn dẹp)")
-    else if (!ok) { E("analysis.md", sec, "Pipeline \047" PIPE "\047 không hợp lệ (Feature | Sửa lỗi | Refactor | Tài liệu | Thiết kế test | Automation | Spike | Dọn dẹp)"); PIPE = "" }
-    else if (index(ENVIRON["SLUG"], "bug-") == 1 && PIPE != "Sửa lỗi") E("analysis.md", sec, "slug bug-* phải có Pipeline \047Sửa lỗi\047")
-    else if (index(ENVIRON["SLUG"], "refactor-") == 1 && PIPE != "Refactor") E("analysis.md", sec, "slug refactor-* phải có Pipeline \047Refactor\047")
-    if (UIUX != "Có" && UIUX != "Không") { E("analysis.md", sec, "mục 2 thiếu \047Đổi UI/UX: Có | Không\047"); UIUX = "" }
-    if (TECH != "Có" && TECH != "Không") { E("analysis.md", sec, "mục 2 thiếu \047Công nghệ mới: Có | Không\047"); TECH = "" }
+    if (PIPE == "") E("analysis.md", sec, "mục 2 thiếu \047Pipeline\047 (" PIPELIST ")")
+    else if (!ok) { E("analysis.md", sec, "Pipeline \047" PIPE "\047 không hợp lệ (" PIPELIST ")"); PIPE = "" }
+    else {
+        np = split(PFX, pp, "|"); hit = 0
+        for (j = 1; j <= np; j++) {
+            k = index(pp[j], "="); pre = substr(pp[j], 1, k - 1); pv = substr(pp[j], k + 1)
+            if (index(slug, pre) == 1) { hit = 1; if (PIPE != pv) E("analysis.md", sec, "slug " pre "* phải có Pipeline \047" pv "\047"); break }
+        }
+        if (!hit) for (j = 3; j <= np; j++) {
+            k = index(pp[j], "="); pre = substr(pp[j], 1, k - 1); pv = substr(pp[j], k + 1)
+            if (PIPE == pv) E("analysis.md", sec, "Pipeline \047" PIPE "\047 phải dùng slug " pre "* (hồ sơ \047" slug "\047)")
+        }
+    }
+    light = (ENVIRON["STAGE"] == "report" && PIPE != "Phân tích")
+    if (light) UIUX = TECH = ""
+    else {
+        if (UIUX != "Có" && UIUX != "Không") { E("analysis.md", sec, "mục 2 thiếu \047Đổi UI/UX: Có | Không\047"); UIUX = "" }
+        if (TECH != "Có" && TECH != "Không") { E("analysis.md", sec, "mục 2 thiếu \047Công nghệ mới: Có | Không\047"); TECH = "" }
+    }
     # Tính năng = thư mục spec = tag tính năng của spec; slug hồ sơ có thể khác (bug-*, refactor-*, auto-*...).
     FEAT = optval(field("a", sec, SE, "Tính năng")); gsub(/`/, "", FEAT)
-    if (FEAT == "") E("analysis.md", sec, "mục 2 thiếu \047Tính năng\047 (slug tính năng = thư mục spec = tag; Feature: trùng slug hồ sơ)")
+    if (FEAT == "") { if (!light) E("analysis.md", sec, "mục 2 thiếu \047Tính năng\047 (slug tính năng = thư mục spec = tag; Feature: trùng slug hồ sơ)") }
     else if (FEAT !~ /^[a-z0-9]+(-[a-z0-9]+)*$/) E("analysis.md", sec, "Tính năng \047" FEAT "\047 phải là slug [a-z0-9-]")
     else if (PIPE == "Feature" && FEAT != ENVIRON["SLUG"]) E("analysis.md", sec, "Pipeline Feature: Tính năng \047" FEAT "\047 phải trùng slug hồ sơ \047" ENVIRON["SLUG"] "\047")
 }
@@ -495,6 +645,13 @@ function need_reviews(   lv) {
     else if (PIPE == "Automation") { rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
     else if (PIPE == "Thiết kế test") rv("qc-manager", "Pipeline " PIPE)
     else if (PIPE == "Dọn dẹp") rv("tech-lead", "Pipeline " PIPE)
+    # Loại A mới (hợp đồng pipeline): review bắt buộc ngoài luật chung bên dưới.
+    else if (PIPE == "Nâng cấp") { rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE); rv("technical-consultant", "Pipeline " PIPE); if (IMPMAX >= 3) rv("solution-architect", "mức ảnh hưởng " lv[IMPMAX]) }
+    else if (PIPE == "Migration" || PIPE == "Gỡ tính năng" || PIPE == "Hiệu năng") { rv("solution-architect", "Pipeline " PIPE); rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
+    else if (PIPE == "Hạ tầng") { rv("tech-lead", "Pipeline " PIPE); rv("solution-architect", "Pipeline " PIPE) }
+    else if (PIPE == "Sửa dữ liệu") { rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
+    else if (PIPE == "UI từ thiết kế") { rv("ui-ux-engineer", "Pipeline " PIPE); rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
+    else if (PIPE == "Thiết kế UI/UX") rv("ui-ux-engineer", "Pipeline " PIPE)
     if (UIUX == "Có") rv("ui-ux-engineer", "Đổi UI/UX: Có")
     if (TECH == "Có") rv("technical-consultant", "Công nghệ mới: Có")
     else if (IMPMAX >= 3) rv("technical-consultant", "mức ảnh hưởng " lv[IMPMAX])
@@ -508,7 +665,7 @@ function gauge_link(line, sid, auto, sev, area,   rel, root, path, l, r, ok, tag
     root = (ENVIRON["ROOT"] != "") ? ENVIRON["ROOT"] : "."
     path = root "/" rel; tag = tolower(sid); ok = 0; insc = 0; found = 0; steps = 0
     while ((r = (getline l < path)) > 0) {
-        ok = 1; sub(/\r$/, "", l)
+        sub(/\r$/, "", l); if (!ok) l = nobom(l); ok = 1
         if (l ~ /^##[ \t]/) { if (found) break; insc = 1; tagsdone = 0; continue }
         if (substr(l, 1, 3) == "___") { if (found) break; insc = 0; continue }
         if (insc && !tagsdone && l ~ /^Tags:/) {
@@ -545,7 +702,7 @@ function check_acceptance(   i, j, m, v, status, sid, end, nf, fs, f, types, tec
     split("happy alternative edge boundary error regression non-functional review", m, " ")
     for (k in m) types[m[k]] = 1
     for (i = 1; i <= N["c"]; i++) {
-        if (L["c", i] !~ /^###[ \t]+TS-[0-9]+([^A-Za-z0-9]|$)/) continue
+        if (FN["c", i] || L["c", i] !~ /^###[ \t]+TS-[0-9]+([^A-Za-z0-9]|$)/) continue
         match(L["c", i], /TS-[0-9]+/); sid = substr(L["c", i], RSTART, RLENGTH)
         if (sid in SCN) E(cname, i, "trùng ID " sid)
         SCN[sid] = i
@@ -611,7 +768,7 @@ function check_acceptance(   i, j, m, v, status, sid, end, nf, fs, f, types, tec
 }
 function check_task_details(   i, j, k, tid, end, heads, order, nh, nf, fs, title, w, val, found, ok, d, box, missing, out, n) {
     nh = 0
-    for (i = 1; i <= N["t"]; i++) if (L["t", i] ~ /^###[ \t]+T[0-9]+([^A-Za-z0-9]|$)/) {
+    for (i = 1; i <= N["t"]; i++) if (!FN["t", i] && L["t", i] ~ /^###[ \t]+T[0-9]+([^A-Za-z0-9]|$)/) {
         match(L["t", i], /T[0-9]+/); tid = substr(L["t", i], RSTART, RLENGTH)
         if (!(tid in heads)) { heads[tid] = i; order[++nh] = tid }
     }
@@ -693,7 +850,8 @@ check_docs() {  # $1 = feature dir, $2 = stage
         if [ -f "$1/$f" ]; then eval "$v=\"\$1/\$f\""; else err "$f" 0 "không tồn tại"; fi
     done
     : > "$TMP/gauge"; : > "$TMP/changed"; : > "$TMP/reviews"
-    F_A=$F_A F_C=$F_C F_T=$F_T F_L=$F_L STAGE=$2 SLUG=$(basename "$(cd "$1" && pwd)") ROOT=$(find_project "$1") GOUT="$TMP/gauge" COUT="$TMP/changed" ROUT="$TMP/reviews" awk "$AWKLIB
+    root=$(find_project "$1")
+    F_A=$F_A F_C=$F_C F_T=$F_T F_L=$F_L STAGE=$2 SLUG=$(basename "$(cd "$1" && pwd)") ROOT=$root FSCI=$(fs_ci "$root") GOUT="$TMP/gauge" COUT="$TMP/changed" ROUT="$TMP/reviews" awk "$AWKLIB
 $DOCS" >> "$TMP/errs"
 }
 
@@ -728,14 +886,25 @@ review_file() {  # $1 = feature, $2 = vai, $3 = vì sao bắt buộc
 $REVIEW" >> "$TMP/errs"
 }
 
-check_gates() {  # $1 = feature, $2 = stage
+check_workplan() {  # $1 = feature. Kế hoạch tổng (agent planner): mọi việc đang làm có hạng mục trong docs/work-plan.md.
     root=$(find_project "$1"); slug=$(basename "$(cd "$1" && pwd)")
+    [ -n "$root" ] || return 0
+    if [ ! -f "$root/docs/work-plan.md" ]; then err docs/work-plan.md 0 "không có kế hoạch tổng — agent planner lập theo templates/work-plan.md trước checkpoint"
+    # Dòng bảng (có thể thụt bằng space/tab) chứa nguyên slug: hai bên không phải [a-z0-9-] (so-du-v2 không thoả so-du).
+    elif ! SLUG=$slug awk '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }
+        /^[ \t]*\|/ { s = $0; k = ENVIRON["SLUG"]; p = 0
+            while ((i = index(substr(s, p + 1), k)) > 0) {
+                a = p + i; b = (a > 1) ? substr(s, a - 1, 1) : ""; c = substr(s, a + length(k), 1)
+                if (b !~ /[a-z0-9-]/ && c !~ /[a-z0-9-]/) { f = 1; exit }
+                p = a
+            } }
+        END { exit !f }' "$root/docs/work-plan.md"; then err docs/work-plan.md 0 "chưa có hạng mục cho $slug — agent planner cập nhật"; fi
+}
+
+check_gates() {  # $1 = feature, $2 = stage
+    root=$(find_project "$1")
     if [ "$2" = plan ]; then
-        # Kế hoạch tổng (agent planner): mọi việc đang làm có hạng mục, thứ tự, phụ thuộc trong docs/work-plan.md.
-        if [ -n "$root" ]; then
-            if [ ! -f "$root/docs/work-plan.md" ]; then err docs/work-plan.md 0 "không có kế hoạch tổng — agent planner lập theo templates/work-plan.md trước checkpoint"
-            elif ! grep '^[ \t]*|' "$root/docs/work-plan.md" | grep -qF "$slug"; then err docs/work-plan.md 0 "chưa có hạng mục cho $slug — agent planner cập nhật"; fi
-        fi
+        check_workplan "$1"
         while IFS="$(printf '\t')" read -r role why; do [ -n "$role" ] && review_file "$1" "$role" "$why"; done < "$TMP/reviews"
         review_file "$1" reviewer-plan "cổng kế hoạch, bắt buộc"
         rp="$1/reviews/reviewer-plan.md"
@@ -755,14 +924,109 @@ check_gates() {  # $1 = feature, $2 = stage
     fi
 }
 
-spec_hashes() {  # $1 = feature → "rel sha": spec Gauge mà acceptance trỏ tới + concept cùng thư mục (đóng băng cùng acceptance)
+# ---------- loại pipeline, chạy trên môi trường thật, báo cáo (loại B) ----------
+pipe_of() {  # $1 = feature → giá trị Pipeline ở mục 2 của analysis.md (rỗng nếu chưa có) — chọn bộ kiểm theo loại việc
+    [ -f "$1/analysis.md" ] || return 0
+    F=$1/analysis.md awk "$AWKLIB"'
+BEGIN { load("a", ENVIRON["F"]); if (section("a", "2. Phạm vi", 2)) print optval(field("a", SS, SE, "Pipeline")) }'
+}
+is_report_pipe() { case $1 in "Sự cố"|Release|"Phân tích"|Review|"Kiểm thử"|"Audit bảo mật"|"Lập kế hoạch") return 0 ;; esac; return 1; }
+is_work_pipe() {  # Pipeline có triển khai (acceptance, task) — verify --stage plan|done
+    case $1 in Feature|"Sửa lỗi"|Refactor|"Tài liệu"|"Thiết kế test"|Automation|Spike|"Dọn dẹp"|"Nâng cấp"|Migration|"Hạ tầng"|"Gỡ tính năng"|"Hiệu năng"|"Sửa dữ liệu"|"UI từ thiết kế"|"Thiết kế UI/UX") return 0 ;; esac
+    return 1
+}
+
+# prod-runs.md: mỗi lần chạy trên môi trường thật một dòng, user duyệt từng lần (nguyên văn), có kết quả + đối soát.
+PRODRUNS='
+BEGIN {
+    name = "prod-runs.md"; load("p", ENVIRON["PF"])
+    m = split("Lần|Môi trường|Lệnh / script|User duyệt|Kết quả|Đối soát", cs, "|")
+    table("p", 1, N["p"] + 1)
+    if (!THn) { E(name, 0, "thiếu bảng (Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát)"); exit }
+    for (j = 1; j <= m; j++) { ci[j] = col(cs[j]); if (!ci[j]) { E(name, 0, "bảng thiếu cột \047" cs[j] "\047"); miss = 1 } }
+    if (miss) exit
+    for (k = 1; k <= TRn; k++) {
+        if (row_empty(k)) continue
+        rows++
+        for (j = 1; j <= m; j++) if (cell(k, ci[j]) == "") E(name, TRl[k], "thiếu \047" cs[j] "\047")
+        u = cell(k, ci[4])
+        if (u != "" && u !~ /^user duyệt [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: ".+"$/) E(name, TRl[k], "\047User duyệt\047 phải dạng user duyệt <yyyy-mm-dd>: \"<nguyên văn>\" (duyệt từng lần)")
+    }
+    if (!rows) E(name, 0, "chưa có lần chạy nào — mỗi lần chạy trên môi trường thật một dòng")
+}
+function row_empty(k,   j) { for (j = 1; j <= TRcn[k]; j++) if (TRc[k, j] != "") return 0; return 1 }
+'
+check_prodruns() {  # $1 = feature, $2 = Pipeline (Migration, Hạ tầng, Sửa dữ liệu, Release)
+    if [ ! -f "$1/prod-runs.md" ]; then
+        err prod-runs.md 0 "không tồn tại — Pipeline $2 chạy trên môi trường thật: điều phối viên ghi mỗi lần chạy (Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát)"; return
+    fi
+    PF="$1/prod-runs.md" awk "$AWKLIB
+$PRODRUNS" >> "$TMP/errs"
+}
+
+check_report() {  # $1 = feature, $2 = Pipeline đọc trước. Việc loại B: analysis + report.md + reviewer-done + kế hoạch tổng.
+    fa=""; fr=""
+    if [ -f "$1/analysis.md" ]; then fa="$1/analysis.md"; else err analysis.md 0 "không tồn tại"; fi
+    if [ "$2" != "Phân tích" ]; then
+        if [ -f "$1/report.md" ]; then fr="$1/report.md"; else err report.md 0 "không tồn tại — viết theo template báo cáo của Pipeline"; fi
+    fi
+    root=$(find_project "$1")
+    F_A=$fa F_R=$fr STAGE=report PIPE0=$2 SLUG=$(basename "$(cd "$1" && pwd)") ROOT=$root FSCI=$(fs_ci "$root") awk "$AWKLIB
+$DOCS" >> "$TMP/errs"
+    [ "$2" = Release ] && check_prodruns "$1" "$2"
+    review_file "$1" reviewer-done "cổng hoàn thành, bắt buộc"
+    rd="$1/reviews/reviewer-done.md"
+    if [ -f "$rd" ]; then
+        # Release: reviewer-done soát sau lần chạy trên môi trường thật cuối cùng.
+        for f in report.md analysis.md $([ "$2" = Release ] && echo prod-runs.md); do
+            [ -f "$1/$f" ] && [ "$1/$f" -nt "$rd" ] && err reviews/reviewer-done.md 0 "cũ hơn $f — reviewer đánh giá lại trên phiên bản cuối"
+        done
+    fi
+    check_workplan "$1"
+}
+
+# Concept (*.cpt dưới specs.dir) được spec dùng — trực tiếp hoặc qua concept khác. Step khớp heading concept theo dạng
+# stepkey ("..." và <...> → {}); step có bảng ở cuối khớp heading có thêm 1 tham số <table>.
+USEDCPT='
+BEGIN {
+    root = ENVIRON["ROOT"]
+    n = split(ENVIRON["SPECS"], sp, "\n")
+    for (i = 1; i <= n; i++) if (sp[i] != "") { path = root "/" sp[i]; k = 0
+        while ((getline l < path) > 0) { sub(/\r$/, "", l); if (!k++) sub(/^\357\273\277/, "", l); if (l ~ /^\*[ \t]/) { sub(/^\*[ \t]+/, "", l); USED[stepkey(l)] = 1 } }
+        close(path) }
+    m = split(ENVIRON["CPTS"], cp, "\n"); NC = 0
+    for (i = 1; i <= m; i++) if (cp[i] != "") { path = root "/" cp[i]; k = 0; c = 0
+        while ((getline l < path) > 0) {
+            sub(/\r$/, "", l); if (!k++) sub(/^\357\273\277/, "", l)
+            if (l ~ /^#[ \t]/) { sub(/^#[ \t]+/, "", l); c = ++NC; CK[c] = stepkey(l); CF[c] = cp[i]; CS[c] = ""; continue }
+            if (c && l ~ /^\*[ \t]/) { sub(/^\*[ \t]+/, "", l); CS[c] = CS[c] "\n" stepkey(l) }
+        }
+        close(path) }
+    do { ch = 0
+        for (c = 1; c <= NC; c++) if (!(c in DONE) && used(CK[c])) {
+            DONE[c] = 1; ch = 1; OUT[CF[c]] = 1; k = split(CS[c], st, "\n")
+            for (j = 1; j <= k; j++) if (st[j] != "") USED[st[j]] = 1
+        }
+    } while (ch)
+    for (f in OUT) print f
+}
+function used(k) { return (k in USED) || (substr(k, length(k) - 2) == " {}" && (substr(k, 1, length(k) - 3) in USED)) }
+'
+
+spec_hashes() {  # $1 = feature → "rel sha": spec Gauge mà acceptance trỏ tới + concept đóng băng cùng acceptance:
+    # mọi *.cpt cùng thư mục spec + mọi concept dưới specs.dir mà spec dùng (trực tiếp hoặc gián tiếp).
     root=$(find_project "$1"); [ -n "$root" ] || return 0
-    cut -f2 "$TMP/gauge" | while IFS= read -r rel; do
-        [ -f "$root/$rel" ] || continue
-        printf '%s %s\n' "$rel" "$(sha "$root/$rel")"
-        case $rel in */*) rdir="${rel%/*}/" ;; *) rdir="" ;; esac
-        for c in "$(dirname "$root/$rel")"/*.cpt; do [ -f "$c" ] && printf '%s %s\n' "$rdir${c##*/}" "$(sha "$c")"; done
-    done | sort -u
+    cut -f2 "$TMP/gauge" | sort -u | while IFS= read -r rel; do [ -f "$root/$rel" ] && printf '%s\n' "$rel"; done > "$TMP/gspecs"
+    [ -s "$TMP/gspecs" ] || return 0
+    list_paths "$root" > "$TMP/paths"
+    {
+        cat "$TMP/gspecs"
+        while IFS= read -r rel; do
+            case $rel in */*) rdir="${rel%/*}/" ;; *) rdir="" ;; esac
+            for c in "$(dirname "$root/$rel")"/*.cpt; do [ -f "$c" ] && printf '%s\n' "$rdir${c##*/}"; done
+        done < "$TMP/gspecs"
+        ROOT=$root SPECS=$(cat "$TMP/gspecs") CPTS=$(spec_files "$root" .cpt) awk "$STEPKEY$USEDCPT"
+    } | sort -u | while IFS= read -r rel; do printf '%s %s\n' "$rel" "$(sha "$root/$rel")"; done
 }
 
 spec_tail() {  # bỏ "./" và "../" ở đầu đường dẫn spec — so phần đuôi với fileName tuyệt đối trong báo cáo Gauge
@@ -779,7 +1043,8 @@ check_gauge_report() {  # $1 = feature. Scenario "Cách verify: gauge" phải PA
     report="$root/$rel"
     if [ ! -f "$report" ]; then err "$rel" 0 "không có báo cáo Gauge — thêm plugin json-report vào manifest.json rồi chạy lượt cuối (pipeline-check run e2e)"; return; fi
     # Báo cáo json-report in mỗi khoá một dòng: lấy fileName của spec, tags + executionStatus đầu tiên sau scenarioHeading.
-    awk '{ sub(/\r$/, "") }
+    # Scenario data table: mỗi dòng bảng là một mục riêng cùng tag (có tableRowIndex) → giữ hết, theo thứ tự báo cáo.
+    awk '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }
         /"fileName":/ { v = $0; sub(/^[^:]*:[ \t]*"/, "", v); sub(/",?[ \t]*$/, "", v); gsub(/\\\\/, "/", v); file = v; next }
         /"scenarioHeading":/ { insc = 1; tags = ""; next }
         insc && /"tags":/ { t = $0; sub(/^[^\[]*\[/, "", t); if (t ~ /\]/) { sub(/\].*$/, "", t); gsub(/[ \t"]/, "", t); gsub(/,/, " ", t); tags = t } else intags = 1; next }
@@ -789,9 +1054,16 @@ check_gauge_report() {  # $1 = feature. Scenario "Cách verify: gauge" phải PA
             insc = 0; next }' "$report" > "$TMP/report"
     while IFS="$(printf '\t')" read -r sid srel; do
         tail=$(spec_tail "$srel"); tag=$(printf '%s' "$sid" | tr 'A-Z' 'a-z')
-        st=$(KEY="$tail|$tag" awk -F '\t' '{ k = ENVIRON["KEY"]; if ($1 == k || (length($1) > length(k) && substr($1, length($1) - length(k)) == "/" k)) { print $2; exit } }' "$TMP/report")
+        # Mọi mục mang tag (mọi dòng data table) phải passed; báo trạng thái của mục không passed đầu tiên.
+        st=$(KEY="$tail|$tag" awk -F '\t' '{ k = ENVIRON["KEY"]; if ($1 == k || (length($1) > length(k) && substr($1, length($1) - length(k)) == "/" k)) {
+                n++; if ($2 != "passed") { b++; if (b == 1) f = ($2 == "" ? "?" : $2) } } }
+            END { if (n) print (b ? f : "passed") "\t" b + 0 "\t" n + 0 }' "$TMP/report")
+        n=$(printf '%s' "$st" | cut -f3); b=$(printf '%s' "$st" | cut -f2); st=$(printf '%s' "$st" | cut -f1)
         if [ -z "$st" ]; then err "$rel" 0 "$sid ($srel) không có trong báo cáo Gauge — chưa chạy trong lượt cuối"
-        elif [ "$st" != passed ]; then err "$rel" 0 "$sid ($srel) = $st trong báo cáo Gauge"; fi
+        elif [ "$b" -gt 0 ]; then
+            more=""; [ "$n" -gt 1 ] && more=" ($b/$n mục data table không passed)"
+            err "$rel" 0 "$sid ($srel) = $st trong báo cáo Gauge$more"
+        fi
     done < "$TMP/gauge"
     { cat "$TMP/changed"; cut -f2 "$TMP/gauge"; } | sort -u | while IFS= read -r p; do
         [ -n "$p" ] && [ -f "$root/$p" ] && [ "$root/$p" -nt "$report" ] && err "$p" 0 "sửa sau lượt chạy Gauge cuối — chạy lại toàn bộ scenario rồi verify lại"
@@ -808,15 +1080,19 @@ find_project() {  # in ra thư mục gốc project (có docs/pipeline.conf), ho�
         p=${d%/*}; [ -n "$p" ] || p=/; [ "$p" = "$d" ] && return 0; d=$p
     done
 }
+fs_ci() {  # $1 = root → 1 nếu hệ thống file không phân biệt hoa/thường (docs/pipeline.conf mở được bằng DOCS/PIPELINE.CONF)
+    [ -n "$1" ] && [ -f "$1/DOCS/PIPELINE.CONF" ] && echo 1
+    return 0
+}
 conf_values() {  # $1 = root, $2 = key → các giá trị theo thứ tự
-    K=$2 awk '{ t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); if (t == "" || substr(t, 1, 1) == "#") next
+    K=$2 awk '{ t = $0; sub(/\r$/, "", t); if (NR == 1) sub(/^\357\273\277/, "", t); sub(/^[ \t]+/, "", t); if (t == "" || substr(t, 1, 1) == "#") next
         k = index(t, "="); if (k < 2) next
         key = substr(t, 1, k - 1); sub(/[ \t]+$/, "", key); val = substr(t, k + 1); sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val)
         if (key == ENVIRON["K"]) print val }' "$1/docs/pipeline.conf"
 }
 conf_first() { conf_values "$1" "$2" | head -n 1; }
 conf_cmds() {  # $1 = root, $2 = prefix (lint.|fix.) → "name<TAB>cmd"
-    PFX=$2 awk '{ t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t); p = ENVIRON["PFX"]; if (substr(t, 1, length(p)) != p) next
+    PFX=$2 awk '{ t = $0; sub(/\r$/, "", t); if (NR == 1) sub(/^\357\273\277/, "", t); sub(/^[ \t]+/, "", t); p = ENVIRON["PFX"]; if (substr(t, 1, length(p)) != p) next
         k = index(t, "="); if (k < 2) next
         key = substr(t, length(p) + 1, k - length(p) - 1); sub(/[ \t]+$/, "", key); val = substr(t, k + 1); sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val)
         print key "\t" val }' "$1/docs/pipeline.conf"
@@ -929,19 +1205,32 @@ check_freeze() {  # $1 = feature
         [ "$(sha "$acc")" = "$(KEY=acceptance ini "$fz" get)" ] || err acceptance.md 0 "ĐÃ BỊ SỬA sau khi đóng băng (hash lệch) — không được báo hoàn thành"
         writable "$acc" && err acceptance.md 0 "không còn read-only"
     fi
-    ini "$fz" lints > "$TMP/frozen"
+    check_frozen_lints "$1"
+    check_frozen_specs "$1"
+}
+
+# Dòng "rel sha" của freeze.ini: rel có thể chứa dấu cách → tách theo khoảng trắng CUỐI (như LastIndexOf ở bản ps).
+hash_of() {  # $1 = file "rel sha", $2 = rel → sha (rỗng nếu không có)
+    R=$2 awk '{ k = $0; sub(/ [^ ]*$/, "", k); if (k == ENVIRON["R"]) { print $NF; exit } }' "$1"
+}
+check_frozen_lints() {  # $1 = feature — lint config/conventions đã đóng băng cùng acceptance còn nguyên
+    ini "$1/freeze.ini" lints > "$TMP/frozen"
     lint_hashes "$1" > "$TMP/current"
-    while read -r rel h; do
-        cur=$(awk -v r="$rel" '$1 == r { print $2; exit }' "$TMP/current")
+    while IFS= read -r line; do
+        rel=${line% *}; h=${line##* }; cur=$(hash_of "$TMP/current" "$rel")
         if [ -z "$cur" ]; then err "$rel" 0 "file lint đã đóng băng bị xoá/bỏ khỏi pipeline.conf"
-        elif [ "$cur" != "$h" ]; then err "$rel" 0 "lint config/conventions bị sửa sau khi đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only'"; fi
+        elif [ "$cur" != "$h" ]; then err "$rel" 0 "lint config/conventions bị sửa sau khi đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only --reason'"; fi
     done < "$TMP/frozen"
-    while read -r rel h; do
-        awk -v r="$rel" '$1 == r { f = 1 } END { exit !f }' "$TMP/frozen" ||
-            err "$rel" 0 "lint config mới chưa được đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only'"
+    while IFS= read -r line; do
+        rel=${line% *}
+        [ -n "$(hash_of "$TMP/frozen" "$rel")" ] ||
+            err "$rel" 0 "lint config mới chưa được đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only --reason'"
     done < "$TMP/current"
+}
+check_frozen_specs() {  # $1 = feature — spec/concept Gauge đã đóng băng cùng acceptance còn nguyên
     root=$(find_project "$1"); [ -n "$root" ] || return 0
-    ini "$fz" specs | while read -r rel h; do
+    ini "$1/freeze.ini" specs | while IFS= read -r line; do
+        rel=${line% *}; h=${line##* }
         if [ ! -f "$root/$rel" ]; then err "$rel" 0 "spec/concept Gauge đã đóng băng cùng acceptance bị xoá"
         elif [ "$(sha "$root/$rel")" != "$h" ]; then err "$rel" 0 "spec/concept Gauge đã đóng băng cùng acceptance bị sửa — expected là hợp đồng; scenario sai thì restart từ bước 1"; fi
     done
@@ -965,9 +1254,16 @@ cmd_freeze() {  # $1 = feature, $2 = 1 nếu --lint-only, $3 = reason
         LINTS=$(lint_hashes "$1") AT=$(today) NOTE="lint refreeze: $(printf '%s' "$3" | tr '\r\n' '  ')" ini_write "$fz" lint_refreeze
         finish "PASS — lint config đã đóng băng lại"
     fi
-    if [ "$has_cur" = 1 ] && [ -f "$acc" ] && [ "$(sha "$acc")" != "$(KEY=acceptance ini "$fz" get)" ] && [ "$(acc_status "$acc")" = FROZEN ]; then
-        err acceptance.md 0 "acceptance đang FROZEN và đã bị sửa — không đóng băng lại tại chỗ; bắt đầu lại từ bước 1 (pipeline-check restart)"
-        finish
+    # Đã đóng băng (có [current]): freeze chạy lại không được hợp thức hoá thứ đã bị sửa. Chưa done: acceptance hoặc
+    # spec/concept Gauge lệch hash → restart (bất kể dòng trạng thái); lint lệch → chỉ qua bằng --lint-only --reason.
+    # Đã done: giữ luật cũ — acceptance FROZEN bị sửa thì từ chối.
+    if [ "$has_cur" = 1 ]; then
+        done_at=$(KEY=done_at ini "$fz" get)
+        if [ -f "$acc" ] && [ "$(sha "$acc")" != "$(KEY=acceptance ini "$fz" get)" ] && { [ -z "$done_at" ] || [ "$(acc_status "$acc")" = FROZEN ]; }; then
+            err acceptance.md 0 "đã đóng băng rồi bị sửa (hash lệch) — không đóng băng lại tại chỗ, kể cả khi trạng thái đổi về DRAFT; bắt đầu lại từ bước 1 (pipeline-check restart)"
+        fi
+        if [ -z "$done_at" ]; then check_frozen_specs "$1"; check_frozen_lints "$1"; fi
+        if [ "$(nerr)" -gt 0 ]; then echo "Không đóng băng lại: file đã đóng băng bị sửa."; finish; fi
     fi
     check_docs "$1" plan
     check_gates "$1" plan
@@ -993,7 +1289,7 @@ cmd_freeze() {  # $1 = feature, $2 = 1 nếu --lint-only, $3 = reason
 
 # ---------- restart / cleanup ----------
 
-vnum() { printf '%s\n' "$1" | sed -n 's/.*-v\([0-9][0-9]*\)\.md$/\1/p'; }
+vnum() { printf '%s\n' "$1" | sed -n 's/.*-v0*\([0-9][0-9]*\)\.md$/\1/p'; }   # bỏ số 0 đầu (v08 → 8), như [int] ở bản ps
 archives() { for f in "$1"/acceptance-v*.md; do [ -f "$f" ] && printf '%s %s\n' "$(vnum "$f")" "$f"; done | sort -n | cut -d' ' -f2-; }
 
 SCNDIFF='
@@ -1009,7 +1305,7 @@ BEGIN {
 function blocks(path, B,   line, sid, h) {
     sid = ""
     while ((getline line < path) > 0) {
-        sub(/\r$/, "", line); h = hashes(line)
+        sub(/\r$/, "", line); if (!(path in SEENP)) { SEENP[path] = 1; line = nobom(line) }; h = hashes(line)
         if (line ~ /^###[ \t]+TS-[0-9]+([^A-Za-z0-9]|$)/ || h == 1 || h == 2) {
             sid = ""
             if (match(line, /^###[ \t]+TS-[0-9]+/)) { match(line, /TS-[0-9]+/); sid = substr(line, RSTART, RLENGTH); B[sid] = line; continue }
@@ -1053,7 +1349,8 @@ cmd_restart() {  # $1 = feature, $2 = reason
     # Chỉ giữ bản vừa thay (tham chiếu khi viết lại); bản cũ hơn thu gọn thành tóm tắt.
     older=$(archives "$1" | grep -vxF "$archived")
     if [ -n "$older" ]; then printf '%s\n' "$older" > "$TMP/older"; prune_archives "$1" "$TMP/older" > /dev/null; fi
-    echo "acceptance.md → $(basename "$archived") (read-only, lưu trữ). Bắt đầu lại từ bước 1; acceptance mới: DRAFT, Version v$(( ${version#v} + 1 ))."
+    vn=$(printf '%s' "${version#v}" | sed 's/^0*\([0-9]\)/\1/')   # v08: $(( 08 + 1 )) là lỗi bát phân → bỏ số 0 đầu
+    echo "acceptance.md → $(basename "$archived") (read-only, lưu trữ). Bắt đầu lại từ bước 1; acceptance mới: DRAFT, Version v$(( vn + 1 ))."
     [ -n "$older" ] && echo "Đã thu gọn $(printf '%s\n' "$older" | grep -c '') acceptance cũ hơn thành tóm tắt trong freeze.ini."
     finish
 }
@@ -1203,7 +1500,7 @@ function scan(rel,   path, ext, marker, skip, nl, line, i, s, body, prev, low, d
     if (marker == "") return
     skip = (marker == "#") ? "##" : "///"
     nl = 0; split("", line)
-    while ((getline s < path) > 0) { sub(/\r$/, "", s); line[++nl] = s }
+    while ((getline s < path) > 0) { sub(/\r$/, "", s); if (!nl) s = nobom(s); line[++nl] = s }
     close(path)
     for (i = 1; i <= nl; i++) {
         s = trim(line[i])
@@ -1377,7 +1674,7 @@ function close_scenario(rel,   ids, j, n, a, t, id, p, key, q, ns, na) {
 function spec(rel,   path, l, n, m, t, specTagsDone, specTags, j, d, parts, np, feature, a, has) {
     path = ENVIRON["ROOT"] "/" rel; n = 0; SC = 0; split("", SEEN); specTagsDone = 0; specTags = ""
     while ((getline l < path) > 0) {
-        n++; sub(/\r$/, "", l)
+        n++; sub(/\r$/, "", l); if (n == 1) l = nobom(l)
         if (l ~ /^##[ \t]/) {
             close_scenario(rel); SC = 1; SL = n; SN = l; sub(/^##[ \t]+/, "", SN); SN = trim(SN); STL = 0; STAGS = ""; NS = 0
             continue
@@ -1409,7 +1706,7 @@ function spec(rel,   path, l, n, m, t, specTagsDone, specTags, j, d, parts, np, 
 function concept(rel,   path, l, n, t, key) {
     path = ENVIRON["ROOT"] "/" rel; n = 0
     while ((getline l < path) > 0) {
-        n++; sub(/\r$/, "", l)
+        n++; sub(/\r$/, "", l); if (n == 1) l = nobom(l)
         if (l ~ /^#[ \t]/) {
             t = l; sub(/^#[ \t]+/, "", t); t = trim(t)
             if (!verb_ok(t)) E(rel, n, "concept phải bắt đầu bằng động từ viết thường (bấm, chọn, nhập, kiểm tra, ...): " t)
@@ -1424,7 +1721,7 @@ function concept(rel,   path, l, n, t, key) {
 function impl(rel,   path, l, n, t, q) {
     path = ENVIRON["ROOT"] "/" rel; n = 0
     while ((getline l < path) > 0) {
-        n++; sub(/\r$/, "", l)
+        n++; sub(/\r$/, "", l); if (n == 1) l = nobom(l)
         if (!match(l, /@[Ss]tep\([ \t]*["'\'']/)) continue
         t = substr(l, RSTART + RLENGTH); q = substr(l, RSTART + RLENGTH - 1, 1)
         if (!index(t, q)) continue
@@ -1442,16 +1739,16 @@ steps_unused() {  # $1 = root — step/concept không spec/concept nào dùng (b
     {
         spec_files "$root" .spec; spec_files "$root" .cpt
     } | while IFS= read -r rel; do
-        awk "$STEPKEY"'{ sub(/\r$/, "") } /^\*[ \t]/ { t = $0; sub(/^\*[ \t]+/, "", t); print stepkey(t) }' "$root/$rel"
+        awk "$STEPKEY"'{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }/^\*[ \t]/ { t = $0; sub(/^\*[ \t]+/, "", t); print stepkey(t) }' "$root/$rel"
     done > "$TMP/used"
     {
         impl_files "$root" | while IFS= read -r rel; do
             case ${rel##*/} in core_*) continue ;; esac
-            awk -v rel="$rel" '{ sub(/\r$/, "") } match($0, /@[Ss]tep\([ \t]*["\047]/) { t = substr($0, RSTART + RLENGTH); q = substr($0, RSTART + RLENGTH - 1, 1)
+            awk -v rel="$rel" '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }match($0, /@[Ss]tep\([ \t]*["\047]/) { t = substr($0, RSTART + RLENGTH); q = substr($0, RSTART + RLENGTH - 1, 1)
                 if (index(t, q)) print "step\t" substr(t, 1, index(t, q) - 1) "\t" rel ":" NR }' "$root/$rel"
         done
         spec_files "$root" .cpt | while IFS= read -r rel; do
-            awk -v rel="$rel" '{ sub(/\r$/, "") } /^#[ \t]/ { t = $0; sub(/^#[ \t]+/, "", t); sub(/[ \t]+$/, "", t); print "concept\t" t "\t" rel ":" NR }' "$root/$rel"
+            awk -v rel="$rel" '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }/^#[ \t]/ { t = $0; sub(/^#[ \t]+/, "", t); sub(/[ \t]+$/, "", t); print "concept\t" t "\t" rel ":" NR }' "$root/$rel"
         done
     } | USED="$TMP/used" awk -F '\t' "$STEPKEY"'
         BEGIN { while ((getline l < ENVIRON["USED"]) > 0) U[l] = 1 }
@@ -1473,11 +1770,11 @@ cmd_steps() {  # $1 = project, $2 = grep, $3 = 1 nếu --unused — danh mục s
     fi
     {
         impl_files "$root" | while IFS= read -r rel; do
-            awk -v rel="$rel" '{ sub(/\r$/, "") } match($0, /@[Ss]tep\([ \t]*["\047]/) { t = substr($0, RSTART + RLENGTH); q = substr($0, RSTART + RLENGTH - 1, 1)
+            awk -v rel="$rel" '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }match($0, /@[Ss]tep\([ \t]*["\047]/) { t = substr($0, RSTART + RLENGTH); q = substr($0, RSTART + RLENGTH - 1, 1)
                 if (index(t, q)) print "step: " substr(t, 1, index(t, q) - 1) "  (" rel ":" NR ")" }' "$root/$rel"
         done
         spec_files "$root" .cpt | while IFS= read -r rel; do
-            awk -v rel="$rel" '{ sub(/\r$/, "") } /^#[ \t]/ { t = $0; sub(/^#[ \t]+/, "", t); sub(/[ \t]+$/, "", t); print "concept: " t "  (" rel ":" NR ")" }' "$root/$rel"
+            awk -v rel="$rel" '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }/^#[ \t]/ { t = $0; sub(/^#[ \t]+/, "", t); sub(/[ \t]+$/, "", t); print "concept: " t "  (" rel ":" NR ")" }' "$root/$rel"
         done
     } | { if [ -n "$2" ]; then grep -F -- "$2"; else cat; fi; } | sort > "$TMP/steps"
     cat "$TMP/steps"
@@ -1607,17 +1904,48 @@ $LESSONS" >> "$TMP/errs"
 # Đợt = nhóm task chạy cùng lúc được: mọi phụ thuộc đã xong (hoặc ở đợt trước) và không chung file trong bảng Output.
 # "Giao ngay" = task của đợt 1 chưa chạy — điều phối viên giao hết cùng lúc, chạy lại lệnh mỗi khi một task xong.
 WAVES='
+# Trạng thái hợp lệ (templates/task-breakdown.md): todo | doing | done | blocked (<lý do>) — không phân biệt hoa/thường.
+# Phụ thuộc: T<n> cách nhau bằng dấu phẩy/khoảng trắng (t1 = T1), không có thì — hoặc -; dạng khác (T1–T3, "T1 (API)") là lỗi.
+# File của task: cột "Đường dẫn" của bảng trong mục "### T<n>" (bỏ backtick, bỏ ./ đầu); heading khác kết thúc mục task.
+function bad(m) { NBAD++; print "ERR tasks.md\t" m }
 BEGIN {
     load("t", ENVIRON["F_T"])
     if (!section("t", "Tổng quan", 2)) { print "ERR tasks.md\tthiếu mục \047## Tổng quan\047"; exit }
     table("t", SS, SE); dc = col("Phụ thuộc"); sc = col("Trạng thái")
-    for (k = 1; k <= TRn; k++) { id = TRc[k, 1]; if (id !~ /^T[0-9]+$/) continue; ORD[++NT] = id; ST[id] = cell(k, sc); DEP[id] = cell(k, dc) }
-    cur = ""
+    if (!dc) bad("bảng Tổng quan thiếu cột \047Phụ thuộc\047")
+    if (!sc) bad("bảng Tổng quan thiếu cột \047Trạng thái\047")
+    if (NBAD) exit
+    for (k = 1; k <= TRn; k++) {
+        id = TRc[k, 1]; if (id !~ /^T[0-9]+$/) continue
+        if (id in ST) { bad("trùng ID " id " trong bảng Tổng quan"); continue }
+        ORD[++NT] = id; raw = cell(k, sc); s = tolower(raw)
+        if (s ~ /^(todo|doing|done)$/ || s ~ /^blocked([ \t]*\(.*\))?$/) ST[id] = s
+        else { ST[id] = "?"; bad(id " trạng thái \047" raw "\047 không hợp lệ (todo | doing | done | blocked (<lý do>))") }
+        raw = cell(k, dc); DEP[id] = ""; okd = 1; nd = split(raw, d, /[ \t,;]+/)
+        for (j = 1; j <= nd; j++) {
+            t = d[j]; if (t == "" || t == "—" || t == "-") continue
+            if (tolower(t) ~ /^t[0-9]+$/) DEP[id] = DEP[id] " T" substr(t, 2); else okd = 0
+        }
+        if (!okd) bad(id " phụ thuộc \047" raw "\047 không hợp lệ — ghi T<n> cách nhau bằng dấu phẩy, không có thì —")
+    }
+    if (NBAD) exit
+    cur = ""; tbl = 0
     for (i = 1; i <= N["t"]; i++) {
         l = L["t", i]
-        if (l ~ /^###[ \t]+T[0-9]+/) { cur = l; sub(/^###[ \t]+/, "", cur); sub(/[^A-Za-z0-9].*$/, "", cur); continue }
-        if (l ~ /^##?[ \t]/) { cur = ""; continue }
-        if (cur != "" && l ~ /^[ \t]*\|/ && match(l, /`[^`]+`/)) FILES[cur] = FILES[cur] "\n" substr(l, RSTART + 1, RLENGTH - 2)
+        if (hd("t", i)) {
+            cur = ""; tbl = 0
+            if (l ~ /^###[ \t]+T[0-9]+([^A-Za-z0-9]|$)/) { cur = l; sub(/^###[ \t]+/, "", cur); sub(/[^A-Za-z0-9].*$/, "", cur) }
+            continue
+        }
+        if (cur == "") continue
+        split("", c); n = cells(l, c)
+        if (n < 0) { tbl = 0; continue }
+        if (is_sep(c, n)) continue
+        if (!tbl) { tbl = 1; pc = 0; for (j = 1; j <= n; j++) if (index(c[j], "Đường dẫn") == 1) { pc = j; break }; continue }
+        if (!pc || pc > n) continue
+        v = c[pc]; if (match(v, /`[^`]+`/)) v = substr(v, RSTART + 1, RLENGTH - 2)
+        v = trim(v); while (substr(v, 1, 2) == "./") v = substr(v, 3)
+        if (v != "") FILES[cur] = FILES[cur] "\n" v
     }
     # done = xong; doing = đang chạy (giữ file của nó ở đợt 1, không giao lại); blocked (...) = bị chặn.
     dl = ""; bl = ""
@@ -1625,7 +1953,10 @@ BEGIN {
         id = ORD[i]
         if (ST[id] == "done") { DONE[id] = 1; ndn++; dl = dl (dl == "" ? "" : ", ") id }
         else if (ST[id] ~ /^blocked/) { BLK[id] = 1; bl = bl (bl == "" ? "" : ", ") id }
-        else { PEND[id] = 1; np++; if (ST[id] == "doing") RUN[id] = 1 }
+        else {
+            PEND[id] = 1; np++; if (ST[id] == "doing") RUN[id] = 1
+            if (FILES[id] == "") print "WARN tasks.md: " id " không có file Output (cột Đường dẫn) — không kiểm được xung đột file"
+        }
     }
     if (dl != "") print "Đã xong: " dl
     if (bl != "") print "Bị chặn: " bl
@@ -1636,8 +1967,8 @@ BEGIN {
             id = ORD[i]; if (!(id in PEND) || (p == 1) != (id in RUN)) continue
             nf = split(FILES[id], f, "\n")
             if (p == 2) {
-                ok = 1; nd = split(DEP[id], d, /[^A-Za-z0-9]+/)
-                for (j = 1; j <= nd; j++) if (d[j] ~ /^T[0-9]+$/ && !(d[j] in DONE)) { ok = 0; break }
+                ok = 1; nd = split(DEP[id], d, " ")
+                for (j = 1; j <= nd; j++) if (!(d[j] in DONE)) { ok = 0; break }
                 if (!ok) continue
                 clash = ""
                 for (j = 1; j <= nf; j++) if (f[j] != "" && (f[j] in WF)) { clash = f[j]; break }
@@ -1651,7 +1982,7 @@ BEGIN {
             w--
             do { ch = 0; for (i = 1; i <= NT; i++) {   # task chờ (trực tiếp hoặc gián tiếp) task bị chặn
                 id = ORD[i]; if (!(id in PEND) || (id in WAITB)) continue
-                nd = split(DEP[id], d, /[^A-Za-z0-9]+/)
+                nd = split(DEP[id], d, " ")
                 for (j = 1; j <= nd; j++) if ((d[j] in BLK) || (d[j] in WAITB)) { WAITB[id] = 1; ch = 1; break }
             } } while (ch)
             rest = ""; wl = ""
@@ -1672,31 +2003,69 @@ cmd_waves() {  # $1 = feature
     [ -f "$1/tasks.md" ] || { err tasks.md 0 "không tồn tại"; finish; }
     F_T="$1/tasks.md" awk "$AWKLIB
 $WAVES" > "$TMP/waves"
-    grep -v '^ERR \|^SUM ' "$TMP/waves"
+    grep -v -e '^ERR ' -e '^SUM ' -e '^WARN ' "$TMP/waves"
+    sed -n 's/^WARN //p' "$TMP/waves" >> "$TMP/warns"
     grep '^ERR ' "$TMP/waves" | while IFS="$(printf '\t')" read -r f msg; do err "${f#ERR }" 0 "$msg"; done
     sum=$(grep '^SUM ' "$TMP/waves" | cut -c5-)
     if [ -n "$sum" ]; then finish "PASS ($(printf '%s' "$sum" | cut -f1) đợt, $(printf '%s' "$sum" | cut -f2) task chưa xong)"; fi
     finish
 }
 
+frag_list() {  # $1 = thư mục changelog → tên file *.md (không phân biệt hoa/thường), T<n>.md theo số task rồi tên khác theo ordinal
+    [ -d "$1" ] || return 0
+    for f in "$1"/*; do [ -f "$f" ] && printf '%s\n' "${f##*/}"; done |
+        awk '{ k = tolower($0); if (substr(k, length(k) - 2) != ".md" || length(k) < 4) next
+               if ($0 ~ /^[Tt][0-9]+\.[Mm][Dd]$/) printf "0 %012d\t%s\n", substr($0, 2, length($0) - 4) + 0, $0; else print "1 " $0 "\t" $0 }' |
+        sort | cut -f2-
+}
+
+# Chèn dòng gộp ngay sau dòng cuối của bảng changelog (header có cột Task, Thao tác, Đường dẫn); không có bảng → tạo header
+# ở cuối file rồi chèn. Giữ kiểu xuống dòng của file (CRLF nếu file đang dùng CRLF).
+MERGE='
+BEGIN {
+    load("o", ENVIRON["OUT"]); eol = ENVIRON["CRLF"] ? "\r\n" : "\n"; h = 0; no = N["o"]
+    for (i = 1; i < no && !h; i++) {
+        if (FN["o", i]) continue
+        split("", c); n = cells(L["o", i], c); if (n < 0 || is_sep(c, n)) continue
+        ht = 0; ho = 0; hp = 0
+        for (j = 1; j <= n; j++) { if (index(c[j], "Task") == 1) ht = 1; if (index(c[j], "Thao tác") == 1) ho = 1; if (index(c[j], "Đường dẫn") == 1) hp = 1 }
+        split("", x); if (ht && ho && hp && !FN["o", i + 1] && is_sep(x, cells(L["o", i + 1], x))) h = i
+    }
+    if (h) { e = h + 1; while (e < no && !FN["o", e + 1] && cells(L["o", e + 1], x) >= 0) e++ }
+    else e = no
+    for (i = 1; i <= e; i++) printf "%s%s", L["o", i], eol
+    if (!h) {
+        if (no && trim(L["o", no]) != "") printf "%s", eol
+        printf "| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |%s|---|---|---|---|---|---|---|%s", eol, eol
+    }
+    while ((getline r < ENVIRON["ROWS"]) > 0) printf "%s%s", r, eol
+    for (i = e + 1; i <= no; i++) printf "%s%s", L["o", i], eol
+}
+'
+
 cmd_merge_changelog() {  # $1 = feature — gộp changelog/<task>.md (mỗi agent ghi file riêng khi chạy song song) vào changelog.md
+    [ -d "$1" ] || { err "$(basename "$1")" 0 "không tồn tại"; finish; }
     dir="$1/changelog"; out="$1/changelog.md"; n=0; m=0
-    files=""; [ -d "$dir" ] && files=$(cd "$dir" && for f in *.md; do [ -f "$f" ] && printf '%s\n' "$f"; done | LC_ALL=C sort)
-    [ -n "$files" ] || { [ -d "$dir" ] && rmdir "$dir" 2>/dev/null; finish "PASS — không có changelog/<task>.md để gộp"; }
-    if [ ! -f "$out" ]; then
-        printf '# %s — Changelog\n\n| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |\n|---|---|---|---|---|---|---|\n' "$(basename "$(cd "$1" && pwd)")" > "$out"
-    elif [ -n "$(tail -c 1 "$out")" ]; then echo >> "$out"; fi
-    for f in $files; do
-        awk '{ sub(/\r$/, "") } /^[ \t]*\|/ { if ($0 ~ /^[ \t]*\|[-:| \t]+\|[ \t]*$/ || (index($0, "Thao tác") && index($0, "Đường dẫn"))) next; print }' "$dir/$f" > "$TMP/rows"
-        n=$((n + $(grep -c '' "$TMP/rows"))); cat "$TMP/rows" >> "$out"
-        rm "$dir/$f"; m=$((m + 1))
-    done
+    frag_list "$dir" > "$TMP/frags"
+    [ -s "$TMP/frags" ] || { [ -d "$dir" ] && rmdir "$dir" 2>/dev/null; finish "PASS — không có changelog/<task>.md để gộp"; }
+    [ -f "$out" ] || printf '# %s — Changelog\n' "$(basename "$(cd "$1" && pwd)")" > "$out"
+    : > "$TMP/rows"
+    while IFS= read -r f; do
+        awk '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }
+            /^[ \t]*\|/ { if ($0 ~ /^[ \t]*\|[-:| \t]+\|[ \t]*$/ || (index($0, "Thao tác") && index($0, "Đường dẫn"))) next; print }' "$dir/$f" >> "$TMP/rows"
+        m=$((m + 1))
+    done < "$TMP/frags"
+    n=$(grep -c '' "$TMP/rows")
+    crlf=""; grep -q "$(printf '\r')\$" "$out" && crlf=1
+    OUT=$out ROWS="$TMP/rows" CRLF=$crlf awk "$AWKLIB
+$MERGE" > "$TMP/merged" && cat "$TMP/merged" > "$out"
+    while IFS= read -r f; do rm -f "$dir/$f"; done < "$TMP/frags"
     rmdir "$dir" 2>/dev/null
     finish "PASS — đã gộp $n dòng từ $m file changelog/<task>.md vào changelog.md"
 }
 
-check_fragments() {  # $1 = feature — verify done: không còn changelog/<task>.md chưa gộp
-    for f in "$1"/changelog/*.md; do [ -f "$f" ] && err "changelog/$(basename "$f")" 0 "chưa gộp vào changelog.md — chạy pipeline-check merge-changelog"; done
+check_fragments() {  # $1 = feature — verify done: không còn changelog/<task>.md (*.md, không phân biệt hoa/thường) chưa gộp
+    frag_list "$1/changelog" | while IFS= read -r f; do err "changelog/$f" 0 "chưa gộp vào changelog.md — chạy pipeline-check merge-changelog"; done
     return 0
 }
 
@@ -1721,10 +2090,19 @@ done
 
 case $cmd in
     verify)
-        case $stage in plan|done) ;; *) echo "Dùng: verify <feature-dir> --stage plan|done"; exit 2 ;; esac
+        case $stage in plan|done|report) ;; *) echo "Dùng: verify <feature-dir> --stage plan|done|report"; exit 2 ;; esac
+        # Loại việc quyết định cổng: loại B (báo cáo) chỉ có --stage report; loại có triển khai chỉ có plan|done.
+        pipe0=$(pipe_of "$target")
+        if is_report_pipe "$pipe0"; then
+            if [ "$stage" != report ]; then err analysis.md 0 "Pipeline '$pipe0' là việc loại báo cáo (không acceptance/freeze) — dùng verify <feature> --stage report"; finish; fi
+        elif [ "$stage" = report ] && is_work_pipe "$pipe0"; then
+            err analysis.md 0 "Pipeline '$pipe0' có triển khai (acceptance, task) — dùng verify <feature> --stage plan|done"; finish
+        fi
+        if [ "$stage" = report ]; then check_report "$target" "$pipe0"; finish; fi
         check_docs "$target" "$stage"
         check_gates "$target" "$stage"
         if [ "$stage" = done ]; then
+            case $pipe0 in Migration|"Hạ tầng"|"Sửa dữ liệu") check_prodruns "$target" "$pipe0" ;; esac
             check_fragments "$target"
             check_gauge_report "$target"
             check_freeze "$target"

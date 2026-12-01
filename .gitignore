@@ -6,3 +6,5 @@
 .DS_Store
 Thumbs.db
 node_modules/
+# Worktree tạm của agent (Claude Code)
+.claude/worktrees/

@@ -1,6 +1,6 @@
 ---
 name: sj96-workflow-setup
-description: Cài, cập nhật, gỡ phần mà `npx skills` không cài cho bộ agent-skills — 14 agent theo vai trò (Claude Code, Cursor, Codex, OpenCode, GitHub Copilot; công cụ khác dùng chế độ vai trò), hook guard-acceptance (khoá acceptance/spec đã đóng băng), hook báo bản mới đầu phiên; xem phiên bản đang dùng và cách cập nhật. Dùng ngay sau `npx skills add sj96/agent-skills`, sau mỗi lần `npx skills update`, khi đầu phiên có thông báo "[agent-skills] Có bản mới", khi agent báo "guard-scope chưa cài", hoặc khi user hỏi cài/gỡ/cập nhật bộ skill.
+description: Cài, cập nhật, gỡ phần mà `npx skills` không cài cho bộ agent-skills — 15 agent theo vai trò (Claude Code, Cursor, Codex, OpenCode, GitHub Copilot; công cụ khác dùng chế độ vai trò), hook guard-acceptance (khoá acceptance/spec đã đóng băng), hook báo bản mới đầu phiên; xem phiên bản đang dùng và cách cập nhật. Dùng ngay sau `npx skills add sj96/agent-skills`, sau mỗi lần `npx skills update`, khi đầu phiên có thông báo "[agent-skills] Có bản mới", khi agent báo "guard-scope chưa cài", hoặc khi user hỏi cài/gỡ/cập nhật bộ skill.
 license: MIT
 compatibility: Cài agent gốc cho Claude Code, Cursor, Codex, OpenCode, GitHub Copilot CLI; công cụ khác dùng chế độ vai trò. Cần sh hoặc PowerShell 5.1+.
 ---
@@ -30,7 +30,7 @@ compatibility: Cài agent gốc cho Claude Code, Cursor, Codex, OpenCode, GitHub
 
 | Thành phần | Claude Code | Cursor | Codex | OpenCode | GitHub Copilot |
 |---|---|---|---|---|---|
-| 14 agent (`agents/`) | link `~/.claude/agents/workflow` → `agents/` | copy `generated/cursor/*.md` → `~/.cursor/agents` | copy `generated/codex/*.toml` → `~/.codex/agents` | copy `generated/opencode/*.md` → `~/.config/opencode/agents` (`mode: subagent`) | copy `generated/copilot/*.agent.md` → `~/.copilot/agents` |
+| 15 agent (`agents/`) | link `~/.claude/agents/workflow` → `agents/` | copy `generated/cursor/*.md` → `~/.cursor/agents` | copy `generated/codex/*.toml` → `~/.codex/agents` | copy `generated/opencode/*.md` → `~/.config/opencode/agents` (`mode: subagent`) | copy `generated/copilot/*.agent.md` → `~/.copilot/agents` |
 | Hook guard-acceptance (`sj96-work-pipeline`) | `PreToolUse` | `preToolUse` | `PreToolUse` | — | — |
 | Hook báo cập nhật (`scripts/update-check`) | `SessionStart` (`startup`) | — (dùng `npx skills check`) | `SessionStart` (`startup`) | — | — |
 | Hook phạm vi agent (`guard-scope`) | nằm sẵn trong frontmatter từng agent | — (luật trong thân agent) | — | — | — |

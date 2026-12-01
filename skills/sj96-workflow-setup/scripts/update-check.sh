@@ -28,6 +28,9 @@ conf() {  # $1 = key trong source.conf
 
 semver() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
 
+# Dòng đầu, bỏ UTF-8 BOM + khoảng trắng/CR (VERSION lưu bằng trình soạn thảo Windows có thể có BOM; bản ps tự bỏ BOM).
+firstline() { LC_ALL=C awk 'NR == 1 { if (substr($0, 1, 3) == "\357\273\277") $0 = substr($0, 4); gsub(/[ \t\r]/, ""); printf "%s", $0; exit }'; }
+
 newer() {  # $1 > $2 ?
     awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".")
         for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'
@@ -35,7 +38,7 @@ newer() {  # $1 > $2 ?
 
 check() {
     [ -n "${AGENT_SKILLS_NO_UPDATE_CHECK:-}" ] && return 0
-    local_v=$(tr -d ' \r\n' < "$SKILL/VERSION" 2>/dev/null)
+    local_v=$(firstline < "$SKILL/VERSION" 2>/dev/null)
     semver "$local_v" || return 0
     repo=$(conf repo); branch=$(conf branch); [ -n "$branch" ] || branch=main
     url=${AGENT_SKILLS_VERSION_URL:-https://raw.githubusercontent.com/$repo/$branch/skills/sj96-workflow-setup/VERSION}
@@ -53,7 +56,7 @@ check() {
             file://*) remote=$(head -n 1 "${url#file://}" 2>/dev/null) ;;
             *) remote=$(head -n 1 "$url" 2>/dev/null) ;;
         esac
-        remote=$(printf '%s' "$remote" | tr -d ' \r\n')
+        remote=$(printf '%s\n' "$remote" | firstline)
         semver "$remote" || remote="-"
         mkdir -p "$cache_dir" 2>/dev/null && printf '%s %s\n' "$today" "$remote" > "$cache" 2>/dev/null
     fi
@@ -65,25 +68,27 @@ check() {
     echo "Thay đổi: https://github.com/$repo/blob/$branch/CHANGELOG.md"
 }
 
-install_hooks() {  # $1 = install|uninstall — dùng lại bộ đọc/ghi JSON của guard-acceptance (skill sj96-work-pipeline)
+install_hooks() {  # $1 = install|uninstall — dùng lại bộ đọc/ghi JSON cấu hình của guard-acceptance (json_hook, skill
+    # sj96-work-pipeline): JSON không hợp lệ → không ghi, ERROR, exit 1; chỉ đụng đúng hook của mình; .bak trước mỗi lần ghi.
     lib="$SKILL/../sj96-work-pipeline/scripts/guard-acceptance.sh"
     [ -f "$lib" ] || { echo "Thiếu skill sj96-work-pipeline cạnh sj96-workflow-setup — cài đủ bộ skill" >&2; return 1; }
     GUARD_LIB=1 . "$lib"
     cmd="sh $(printf '"%s"' "$HERE/update-check.sh")"
-    home=${GUARD_HOME:-$HOME}
+    # Lệnh hook của mình: đường dẫn tới update-check.sh|.ps1 trong <tiền tố>workflow-setup/scripts/ (không theo chuỗi con).
+    UC_RX="(^|[/\"$Q ])[^/\"$Q ]*workflow-setup/scripts/update-check\\.(sh|ps1)([\"$Q ]|\$)"
+    home=${GUARD_HOME:-$HOME}; rc=0
     for t in $(printf '%s' "$targets" | tr ',' ' '); do
         case $t in
-            claude) file="$home/.claude/settings.json"; default='{}' ;;
-            codex) file="$home/.codex/hooks.json"; default='{"hooks": {}}' ;;
+            claude) file="$home/.claude/settings.json"; default='{}'; del=0 ;;
+            codex) file="$home/.codex/hooks.json"; default='{"hooks": {}}'; del=1 ;;
             cursor) echo "[cursor] bỏ qua: Cursor không có hook đầu phiên — kiểm bản mới bằng \`npx skills check\`"; continue ;;
             *) echo "[$t] bỏ qua: target không hợp lệ"; continue ;;
         esac
         entry=$(printf '\034.matcher\ts\tstartup\n\034.hooks\034#0\034.type\ts\tcommand\n\034.hooks\034#0\034.command\ts\t%s' "$cmd")
-        mkdir -p "$(dirname "$file")"
-        if [ -f "$file" ]; then [ -f "$file.bak" ] || cp "$file" "$file.bak"; awk "$JSONFLAT" < "$file"; else printf '%s' "$default" | awk "$JSONFLAT"; fi > "$TMP/flat"
-        MARK=update-check EVENT=SessionStart ENTRY=$entry MODE=$1 awk "$JSONHOOK" "$TMP/flat" | awk "$JSONWRITE" > "$TMP/out.json" && cat "$TMP/out.json" > "$file"
+        json_hook "[$t]" "$file" "$default" SessionStart "$entry" "$1" "$UC_RX" "$del" || { rc=1; continue; }
         if [ "$1" = uninstall ]; then echo "[$t] removed  update-check  $file"; else echo "[$t] hooked   update-check  $file"; fi
     done
+    return $rc
 }
 
 case $mode in

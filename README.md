@@ -1,6 +1,6 @@
 # agent-skills
 
-![version](https://img.shields.io/badge/version-0.0.1-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+![version](https://img.shields.io/badge/version-0.0.2-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 Bộ **skill + agent theo vai trò** cho các coding agent: Claude Code, Cursor, Codex, OpenCode, GitHub Copilot (agent riêng), và mọi công cụ `npx skills` hỗ trợ (chế độ vai trò). Agent làm việc theo một quy trình có kiểm soát: phân tích từ góc nhìn người dùng → đánh giá kiến trúc → acceptance đóng băng → triển khai song song → kiểm thử → review mục tiêu. Các bước được kiểm bằng script, không dựa vào việc agent tự soát.
 
@@ -55,7 +55,7 @@ Chạy setup với `--uninstall` (gỡ agent + hook), rồi `npx skills remove -
 
 | Skill | Dùng khi |
 |---|---|
-| `sj96-work-pipeline` | Mọi việc không tầm thường: chọn pipeline (feature, sửa lỗi, refactor, tài liệu, thiết kế test, automation, spike, dọn dẹp...), checkpoint, acceptance đóng băng, điều phối agent song song |
+| `sj96-work-pipeline` | Mọi việc không tầm thường: chọn pipeline — **triển khai** (feature, sửa lỗi, thay đổi nhỏ, refactor, nâng cấp, migration, hạ tầng, gỡ tính năng, hiệu năng, sửa dữ liệu, UI từ thiết kế, thiết kế UI/UX), **tài liệu/test** (tài liệu, thiết kế test, automation, spike, dọn dẹp), **báo cáo** (sự cố, release, phân tích, review, kiểm thử, audit bảo mật, lập kế hoạch); checkpoint, acceptance đóng băng, điều phối agent song song, chạy trên môi trường thật chỉ khi user duyệt từng lần |
 | `sj96-project-init` | Lần đầu làm việc trong một project: quy ước + bộ lint chạy bằng 1 lệnh |
 | `sj96-test-design` | Test scenario / test plan bằng kỹ thuật chuẩn; tag severity `s1–s3` × area `a1–a4` |
 | `sj96-unit-testing` | Unit test truy vết quy tắc, coverage, mutation |
@@ -74,7 +74,7 @@ Chạy setup với `--uninstall` (gỡ agent + hook), rồi `npx skills remove -
 | Điều phối | `planner` (kế hoạch tổng `docs/work-plan.md`) |
 | Làm việc | `analyst`, `test-designer`, `implementer`, `automation-engineer`, `doc-writer`, `housekeeper` |
 | Kiểm | `verifier` (chạy kiểm thử), `reviewer` (cổng kế hoạch + cổng hoàn thành) |
-| Chuyên gia | `solution-architect`, `technical-consultant`, `qc-manager`, `tech-lead`, `ui-ux-engineer` |
+| Chuyên gia | `solution-architect`, `technical-consultant`, `qc-manager`, `tech-lead`, `ui-ux-engineer`, `security-auditor` |
 
 **Song song:** việc không phụ thuộc nhau được giao cùng lúc (phân tích ∥ khảo sát UI ∥ tư vấn công nghệ, review chuyên gia ∥). Task triển khai xếp đợt bằng `pipeline-check waves` theo phụ thuộc và file trong bảng Output; mỗi agent ghi changelog riêng, điều phối viên gộp bằng `pipeline-check merge-changelog`.
 

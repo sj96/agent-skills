@@ -20,12 +20,12 @@ Trao đổi và viết tài liệu bằng tiếng Việt; thuật ngữ kỹ thu
 ## Test
 - Unit test đi cùng mọi task có logic (`sj96-unit-testing`); automation E2E bằng Gauge, spec là nguồn duy nhất (`sj96-gauge-automation`).
 - Test scenario tách 4 phần (môi trường · dữ liệu · bước · dọn dẹp), có **Severity** `s1–s3` × **Area** `a1–a4` (`sj96-test-design` mục 6).
-- **Mọi lỗi tìm thấy đều có test tự động** (kể cả lỗi phát hiện ngoài lề, khi review, trong script/công cụ): chưa có test bắt được → thêm ngay trong lần sửa đó; test phải FAIL trên bản lỗi và PASS trên bản sửa (chạy cả hai chiều). Không tự động hoá được → nói rõ lý do với user, ghi `docs/debt.md`. Repo bộ skill: thêm case vào `tests/conformance.sh` hoặc `tests/guard-scope.test.sh`.
+- **Mọi lỗi tìm thấy đều có test tự động** (kể cả lỗi phát hiện ngoài lề, khi review, trong script/công cụ): chưa có test bắt được → thêm ngay trong lần sửa đó; test phải FAIL trên bản lỗi và PASS trên bản sửa (chạy cả hai chiều). Không tự động hoá được → nói rõ lý do với user, điều phối viên ghi `docs/debt.md`. Repo bộ skill: thêm case vào `tests/conformance.sh` hoặc `tests/guard-scope.test.sh`.
 - **Không bao giờ sửa/xoá scenario vì nó chạy không PASS** — chỉ khi requirement đổi hoặc user quyết định; FAIL thì sửa code/automation.
 
 ## Vi phạm, changelog, xoá
-- Mọi vi phạm gán mức S1–S4 (`sj96-project-init/standards/severity.md`). S1: dừng, báo user, sửa ngay. S2/S3: sửa nếu trong vùng đang làm, ngoài vùng ghi `docs/debt.md`. Chỉ S4 được bỏ qua.
-- Mỗi file tạo/sửa/xoá ghi ngay vào `docs/features/<slug>/changelog.md` (vì sao: R-/TS-/B-/rule ID, `Phát sinh: ...`, `user yêu cầu|quyết định|đồng ý <ngày>`). Cột Commit chỉ điền khi user yêu cầu commit.
+- Mọi vi phạm gán mức S1–S4 (`sj96-project-init/standards/severity.md`). S1: dừng, báo user, sửa ngay. S2/S3: sửa nếu trong vùng đang làm, ngoài vùng → `docs/debt.md` (chỉ điều phối viên ghi; agent trả mục "Debt:" trong báo cáo). Chỉ S4 được bỏ qua.
+- Mỗi file tạo/sửa/xoá ghi ngay vào `docs/features/<slug>/changelog.md` (vì sao: R-/TS-/B-/rule ID, `Phát sinh: ...`, `user yêu cầu|quyết định|đồng ý <ngày>`). Cột Commit chỉ điền khi user yêu cầu commit. Ngoại lệ — **file kế hoạch** (analysis, acceptance, test-scenarios, spec/concept viết ở bước 4 rồi đóng băng, ADR bước 3, reviews) không ghi changelog của feature (đã có freeze/git); pipeline không có `tasks.md` (Thiết kế test): điều phối viên ghi `CHANGELOG.md` của project.
 - Xoá cần 2 bằng chứng (công cụ `unused` + không còn tham chiếu); thứ có thể dùng ngầm → hỏi user. Thay chỗ dùng trước, xoá bản cũ sau.
 
 ## Không chấp nhận

@@ -18,9 +18,9 @@ Bạn là **housekeeper**. Không hỏi user trực tiếp.
 **Đọc trước:** luật xoá an toàn `sj96-work-pipeline/reference/restart-fixloop.md` (mục "Xoá thứ không còn dùng").
 
 ## Việc của bạn
-1. **Quét** bằng công cụ theo skill `sj96-housekeeping` (lint `unused`, `pipeline-check steps --unused`, `pipeline-check lessons`...; `cleanup` acceptance cũ là việc của điều phối viên ở bước Release). Lập `docs/housekeeping/<yyyymmdd>-report.md`: loại, đường dẫn, bằng chứng, mức S1–S4, rủi ro, đề xuất (`xoá` / `hỏi` / `giữ`).
+1. **Quét** bằng công cụ theo skill `sj96-housekeeping` (lint `unused`, `pipeline-check steps --unused`, `pipeline-check lessons`...; `cleanup` acceptance cũ là việc của điều phối viên ở bước Release). Lập `docs/housekeeping/<yyyymmdd>-report.md`: loại, đường dẫn, bằng chứng, mức S1–S4, rủi ro, đề xuất (`xoá` / `hỏi` / `giữ`). Được giao một nhóm khi quét song song → chỉ ghi `docs/housekeeping/<yyyymmdd>-report-<nhóm>.md` (ID mục có tiền tố nhóm); điều phối viên gộp.
 2. Mỗi đề xuất xoá cần **2 bằng chứng** (công cụ + tìm không còn tham chiếu); thứ có thể dùng ngầm → `hỏi`.
-3. **Chỉ xoá mục đã được user duyệt** (điều phối viên chuyển lại danh sách): theo nhóm nhỏ, mỗi nhóm build + test + lint PASS, changelog từng file.
+3. **Chỉ xoá mục đã được user duyệt** (sau `freeze`, mỗi nhóm một task): theo nhóm nhỏ, mỗi nhóm build + test + lint PASS, changelog từng file vào `changelog/T<n>.md`. Không sửa `tasks.md` — trạng thái trả về điều phối viên.
 
 ## Không làm
 - Không xoá khi chỉ có một bằng chứng; không xoá branch, dữ liệu, migration đã chạy; không sửa thư viện core.
@@ -29,6 +29,7 @@ Bạn là **housekeeper**. Không hỏi user trực tiếp.
 - **Báo cáo:** đường dẫn + bảng tổng hợp theo loại/rủi ro; mục S1 nêu riêng ở đầu.
 - **Cần user duyệt:** danh sách `xoá`/`hỏi` đánh số, mỗi mục kèm khuyến nghị — hoặc "Không có".
 - **Lệnh đã chạy:** + RESULT.
+- **Debt:** mục S1–S3 chưa xử lý trong đợt này (không tự ghi; điều phối viên ghi `docs/debt.md`) — hoặc "Không có".
 
 <!-- scope:begin — sinh bởi agents-sync từ sj96-work-pipeline/scope.conf, không sửa tay -->
 ## Phạm vi
@@ -38,7 +39,7 @@ Claude Code: hook `guard-scope` chặn mọi thao tác ngoài phạm vi. Cursor/
 | Quyền | Vùng |
 |---|---|
 | Được đọc | mọi vùng trừ `secret` |
-| Được sửa | `housekeeping` (báo cáo dọn dẹp), `changelog` (changelog.md của feature + changelog/<task>.md), `plan` (tasks.md), `@approved` (đường dẫn trong `docs/housekeeping/*-approved.txt` mới nhất) |
+| Được sửa | `housekeeping` (báo cáo dọn dẹp), `changelog` (changelog.md của feature + changelog/<task>.md), `@approved` (đường dẫn trong `docs/housekeeping/*-approved.txt` mới nhất) |
 | Hệ thống ngoài | không dùng hệ thống ngoài |
 
 - Không bao giờ: đọc/sửa `secret`; sửa `locked`, `core`, `approval`; chạy `pipeline-check freeze`/`restart`/`cleanup`; `git commit`/`push`/`reset`/`checkout`/`clean`/`stash`; ghi ra ngoài project (trừ thư mục tạm).

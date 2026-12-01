@@ -32,5 +32,5 @@ Ghi vào `tasks.md` theo `templates/task-breakdown.md`: bảng **Tổng quan** +
 - **Thay rồi mới xoá:** task xoá/đổi tên một thứ đứng **sau** task chuyển mọi chỗ đang dùng nó (code, hook, CI, cấu hình, cron) sang bản mới và verify bản mới chạy được (lesson S1).
 - Output và Done khi là hợp đồng của task: lúc báo task `done`, đối chiếu từng dòng.
 
-→ Chạy `verify --stage plan` đến khi PASS.
-→ **Checkpoint:** trình bày `acceptance.md` + task list cho user. User xác nhận → `freeze` → triển khai.
+→ Review kế hoạch (chuyên gia ∥ → sửa → rủi ro S2 để lại thì xin user chấp nhận **trước** `reviewer-plan`) → `reviewer-plan` → chạy `verify --stage plan` đến khi PASS ([orchestration.md](../orchestration.md)).
+→ **Checkpoint:** trình bày `acceptance.md` + task list cho user. User xác nhận → `freeze` → triển khai. Phản hồi của user làm đổi file kế hoạch → chủ file sửa → `reviewer` soát lại phần đổi (cập nhật `reviewer-plan`) → `verify --stage plan` → `freeze` (`reviewer-plan` cũ hơn file kế hoạch thì `freeze` FAIL).

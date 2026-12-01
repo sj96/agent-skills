@@ -46,7 +46,7 @@ Mọi dòng phải có ít nhất 1 scenario. Thiếu → chưa được đóng 
 - **Cách verify:** gauge `specs/<nhóm>/<tính năng>/<nội dung>.spec`
 - **Dọn dẹp:** <teardown của spec / hook AfterScenario xoá gì — hoặc `Không cần — <lý do>`>
 
-Spec có scenario mang tag `ts-02` (+ tag tính năng ở dòng Tags đầu spec). Spec và concept cùng thư mục đóng băng cùng file này; bằng chứng = báo cáo JSON của Gauge trong lượt chạy cuối.
+Spec có scenario mang tag `ts-02` (+ tag tính năng ở dòng Tags đầu spec). Spec, concept cùng thư mục và concept dùng chung mà spec gọi (dưới `specs.dir`, kể cả gián tiếp) đóng băng cùng file này; bằng chứng = báo cáo JSON của Gauge trong lượt chạy cuối.
 
 ## 3. Checklist
 

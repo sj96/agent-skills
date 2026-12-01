@@ -4,6 +4,7 @@
 #
 # Dùng:
 #   pipeline-check.ps1 verify  <feature-dir> --stage plan|done
+#   pipeline-check.ps1 verify  <feature-dir> --stage report     (việc loại B — đầu ra là báo cáo: report.md)
 #   pipeline-check.ps1 freeze  <feature-dir> [--lint-only --reason "<user đồng ý gì>"]
 #   pipeline-check.ps1 restart <feature-dir> --reason "<scenario nào không thể đạt, vì sao>"
 #   pipeline-check.ps1 cleanup <feature-dir>
@@ -51,17 +52,45 @@ function Read-Lines([string]$Path) {
 
 # ---------- markdown ----------
 
-function Test-Placeholders([string]$Name, $Lines) {
-    # Placeholder = <...> dài 2–80 byte UTF-8 (đếm byte để giống awk), ngoài code fence và inline code;
-    # <!-- --> là comment HTML hợp lệ.
-    $fence = $false
+function Get-FenceMask($Lines) {
+    # Dòng thuộc code fence (``` hoặc ~~~, kể cả dòng mở/đóng): heading trong fence không phải heading.
+    $mask = New-Object 'bool[]' $Lines.Count; $fc = ''; $fl = 0
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        $l = $Lines[$i]
-        if ($l.Trim().StartsWith('```')) { $fence = -not $fence; continue }
-        if ($fence) { continue }
-        foreach ($m in [regex]::Matches(($l -replace '`[^`]*`', ''), '<[^<>]+>')) {
+        $t = "$($Lines[$i])".TrimStart(' ', "`t")
+        if (-not $fc) {
+            $m = [regex]::Match($t, '^(`{3,}|~{3,})')
+            if ($m.Success) { $fc = $t.Substring(0, 1); $fl = $m.Length; $mask[$i] = $true }
+        }
+        else {
+            $mask[$i] = $true
+            $m = [regex]::Match($t, '^' + [regex]::Escape($fc) + '+')
+            if ($m.Success -and $m.Length -ge $fl -and -not (Trim-Ws $t.Substring($m.Length))) { $fc = '' }
+        }
+    }
+    , $mask
+}
+
+function Trim-Ws([string]$S) { $S -replace '^[ \t\r]+|[ \t\r]+$', '' }
+
+function Test-PlaceholderText([string]$X) {
+    # Chỗ trống dạng template: ngay sau < là chữ cái (ASCII hoặc ký tự ngoài ASCII) hoặc đúng <...>; không phải thẻ HTML
+    # đã biết (<br>, <b>, <sup>, <details open>...) hay autolink (<https://...>).
+    if ($X -ceq '...') { return $true }
+    if ($X -cnotmatch '^[A-Za-z\u0080-￿]') { return $false }
+    if ($X -cmatch '^[A-Za-z][A-Za-z0-9+.-]*:[^ \t]*$') { return $false }
+    $n = (ConvertTo-AsciiLower $X) -replace '[ \t/][\s\S]*$', ''
+    $n -cnotmatch '^(a|abbr|b|blockquote|br|center|cite|code|dd|del|details|div|dl|dt|em|font|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|small|span|strong|sub|summary|sup|table|tbody|td|th|thead|tr|u|ul|var)$'
+}
+
+function Test-Placeholders([string]$Name, $Lines) {
+    # Placeholder = chỗ trống dạng template <...> dài 2–80 byte UTF-8 (đếm byte để giống awk), ngoài code fence và inline
+    # code; < 0 hoặc >, thẻ HTML, autolink, <!-- --> không tính.
+    $fm = Get-FenceMask $Lines
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($fm[$i]) { continue }
+        foreach ($m in [regex]::Matches(($Lines[$i] -replace '`[^`]*`', ''), '<[^<>]+>')) {
             $inner = $Utf8.GetByteCount($m.Value) - 2
-            if ($inner -ge 2 -and $inner -le 80 -and -not $m.Value.StartsWith('<!--')) {
+            if ($inner -ge 2 -and $inner -le 80 -and (Test-PlaceholderText $m.Value.Substring(1, $m.Value.Length - 2))) {
                 Add-Err $Name ($i + 1) "placeholder chưa điền: $($m.Value)"; break
             }
         }
@@ -75,10 +104,11 @@ function Test-Heading([string]$Line, [int]$Level, [string]$Title) {
 }
 
 function Find-Section($Lines, [string]$Title, [int]$Level = 2) {
+    $fm = Get-FenceMask $Lines
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        if (Test-Heading $Lines[$i] $Level $Title) {
+        if (-not $fm[$i] -and (Test-Heading $Lines[$i] $Level $Title)) {
             $j = $i + 1
-            while ($j -lt $Lines.Count -and $Lines[$j] -notmatch "^#{1,$Level}[ \t]") { $j++ }
+            while ($j -lt $Lines.Count -and ($fm[$j] -or $Lines[$j] -notmatch "^#{1,$Level}[ \t]")) { $j++ }
             return , @($i, $j)
         }
     }
@@ -86,9 +116,37 @@ function Find-Section($Lines, [string]$Title, [int]$Level = 2) {
 }
 
 function Get-Cells([string]$Line) {
-    $t = $Line.Trim()
+    # Ô của dòng bảng: tách theo | nhưng không tách | trong code span (cặp backtick cùng độ dài) và \| (GFM, thành |).
+    # Code span không đóng → tách lại không xét backtick.
+    $t = Trim-Ws $Line
     if (-not $t.StartsWith('|')) { return $null }
-    , @($t.Trim('|').Split('|') | ForEach-Object { $_.Trim() })
+    if ($t.IndexOf('`') -lt 0 -and $t.IndexOf('\') -lt 0) {
+        $parts = [Collections.Generic.List[string]]$t.Substring(1).Split('|')
+        if ($t.EndsWith('|')) { $parts.RemoveAt($parts.Count - 1) }
+        return , [string[]]@($parts | ForEach-Object { Trim-Ws $_ })
+    }
+    $r = Split-Cells $t $true
+    if ($null -eq $r) { $r = Split-Cells $t $false }
+    , $r
+}
+
+function Split-Cells([string]$T, [bool]$UseCode) {
+    $out = New-Object 'System.Collections.Generic.List[string]'
+    $cur = New-Object System.Text.StringBuilder; $code = 0; $sep = $true; $len = $T.Length
+    for ($i = 1; $i -lt $len; $i++) {
+        $c = $T[$i]; $sep = $false
+        if ($c -eq [char]'\' -and $i + 1 -lt $len -and $T[$i + 1] -eq [char]'|') { [void]$cur.Append('|'); $i++; continue }
+        if ($c -eq [char]'`' -and $UseCode) {
+            $run = 1; while ($i + $run -lt $len -and $T[$i + $run] -eq [char]'`') { $run++ }
+            if (-not $code) { $code = $run } elseif ($code -eq $run) { $code = 0 }
+            [void]$cur.Append($T.Substring($i, $run)); $i += $run - 1; continue
+        }
+        if ($c -eq [char]'|' -and -not $code) { $out.Add((Trim-Ws $cur.ToString())); [void]$cur.Clear(); $sep = $true; continue }
+        [void]$cur.Append($c)
+    }
+    if ($code) { return $null }
+    if (-not $sep) { $out.Add((Trim-Ws $cur.ToString())) }
+    , $out.ToArray()
 }
 
 function Test-Separator($Cells) {
@@ -121,7 +179,8 @@ function Get-Col($Header, [string]$Name) {
 function Get-Cell($Cells, [int]$Idx) { if ($Idx -ge 0 -and $Idx -lt $Cells.Count) { $Cells[$Idx] } else { '' } }
 
 function Get-BlockEnd($Lines, [int]$Start, [int]$MaxLevel) {
-    for ($j = $Start + 1; $j -lt $Lines.Count; $j++) { if ($Lines[$j] -match "^#{1,$MaxLevel}[ \t]") { return $j } }
+    $fm = Get-FenceMask $Lines
+    for ($j = $Start + 1; $j -lt $Lines.Count; $j++) { if (-not $fm[$j] -and $Lines[$j] -match "^#{1,$MaxLevel}[ \t]") { return $j } }
     $Lines.Count
 }
 
@@ -189,6 +248,9 @@ function Test-SystemImpact([string]$Name, $Lines, [string]$Slug) {
         if ($Slug.StartsWith('bug-') -or $Slug.StartsWith('refactor-') -or @('Sửa lỗi', 'Refactor', 'Dọn dẹp') -ccontains $script:Pipe) {
             Add-Err $Name 0 "thiếu mục '### Mức độ ảnh hưởng hệ thống' (bắt buộc cho sửa lỗi/refactor/dọn dẹp)"
         }
+        elseif (@('Nâng cấp', 'Migration', 'Hạ tầng', 'Gỡ tính năng', 'Sửa dữ liệu') -ccontains $script:Pipe) {
+            Add-Err $Name 0 "thiếu mục '### Mức độ ảnh hưởng hệ thống' (bắt buộc cho Pipeline $($script:Pipe))"
+        }
         return
     }
     $t = Get-Table $Lines $sec[0] $sec[1]
@@ -239,7 +301,27 @@ function Test-Filled($Lines, $Sec) {
 # Bắt đầu lại (acceptance v2+): phân tích mới phải mang theo yêu cầu gốc và cái đã làm sai làm ví dụ.
 $ReworkFields = @('Yêu cầu ban đầu', 'Ví dụ sai', 'Vì sao sai', 'Điều chỉnh')
 
-$Pipelines = @('Feature', 'Sửa lỗi', 'Refactor', 'Tài liệu', 'Thiết kế test', 'Automation', 'Spike', 'Dọn dẹp')
+# Pipeline hợp lệ ở mục 2 (đúng chữ của hợp đồng pipeline): 8 loại gốc + loại A mới (có triển khai, đi đủ 8 bước) +
+# loại B (đầu ra là báo cáo, kiểm bằng verify --stage report).
+$ReportPipelines = @('Sự cố', 'Release', 'Phân tích', 'Review', 'Kiểm thử', 'Audit bảo mật', 'Lập kế hoạch')
+$WorkPipelines = @('Feature', 'Sửa lỗi', 'Refactor', 'Tài liệu', 'Thiết kế test', 'Automation', 'Spike', 'Dọn dẹp',
+    'Nâng cấp', 'Migration', 'Hạ tầng', 'Gỡ tính năng', 'Hiệu năng', 'Sửa dữ liệu', 'UI từ thiết kế', 'Thiết kế UI/UX')
+$Pipelines = $WorkPipelines + $ReportPipelines
+# Tiền tố slug ↔ Pipeline. Hai mục đầu (bug-, refactor-) chỉ một chiều (slug có tiền tố → đúng Pipeline); các mục sau
+# hai chiều (Pipeline loại mới cũng bắt buộc slug đúng tiền tố). Tiền tố chỉ khớp ở đầu slug (rm-, ui-, rv-...).
+$SlugPrefixes = @(@('bug-', 'Sửa lỗi'), @('refactor-', 'Refactor'), @('dep-', 'Nâng cấp'), @('mig-', 'Migration'), @('ops-', 'Hạ tầng'),
+    @('rm-', 'Gỡ tính năng'), @('perf-', 'Hiệu năng'), @('data-', 'Sửa dữ liệu'), @('ui-', 'UI từ thiết kế'), @('ux-', 'Thiết kế UI/UX'),
+    @('inc-', 'Sự cố'), @('rel-', 'Release'), @('req-', 'Phân tích'), @('rv-', 'Review'), @('run-', 'Kiểm thử'), @('sec-', 'Audit bảo mật'),
+    @('plan-', 'Lập kế hoạch'))
+# Mục ## bắt buộc của report.md theo Pipeline loại B (Phân tích không có report.md).
+$ReportSections = @{
+    'Sự cố' = @('Tóm tắt', 'Ảnh hưởng', 'Timeline', 'Root cause', 'Giảm nhẹ', 'Action items')
+    'Release' = @('Phạm vi', 'Regression', 'Go/No-go', 'Triển khai', 'Theo dõi sau triển khai', 'Rollback')
+    'Review' = @('Phạm vi review', 'Phát hiện', 'Kết luận')
+    'Kiểm thử' = @('Build và môi trường', 'Phạm vi', 'Kết quả', 'Lỗi', 'Đề xuất go/no-go')
+    'Audit bảo mật' = @('Phạm vi', 'Phương pháp', 'Phát hiện', 'Kết luận')
+    'Lập kế hoạch' = @('Hạng mục', 'Ước lượng', 'Phụ thuộc', 'Rủi ro')
+}
 $ArchCriteria = @('Ranh giới module', 'Phụ thuộc', 'Dữ liệu', 'Mở rộng', 'Hiệu năng', 'Vận hành')
 
 function Get-OptVal($v) {
@@ -256,16 +338,34 @@ function Test-ScopeFields([string]$Name, $Lines, [string]$Slug) {
     $script:Pipe = Get-OptVal (Get-Field $block 'Pipeline')
     $script:UiUx = Get-OptVal (Get-Field $block 'Đổi UI/UX')
     $script:Tech = Get-OptVal (Get-Field $block 'Công nghệ mới')
-    $list = 'Feature | Sửa lỗi | Refactor | Tài liệu | Thiết kế test | Automation | Spike | Dọn dẹp'
+    $list = $Pipelines -join ' | '
     if (-not $script:Pipe) { Add-Err $Name $ln "mục 2 thiếu 'Pipeline' ($list)" }
     elseif ($Pipelines -cnotcontains $script:Pipe) { Add-Err $Name $ln "Pipeline '$($script:Pipe)' không hợp lệ ($list)"; $script:Pipe = '' }
-    elseif ($Slug.StartsWith('bug-') -and $script:Pipe -cne 'Sửa lỗi') { Add-Err $Name $ln "slug bug-* phải có Pipeline 'Sửa lỗi'" }
-    elseif ($Slug.StartsWith('refactor-') -and $script:Pipe -cne 'Refactor') { Add-Err $Name $ln "slug refactor-* phải có Pipeline 'Refactor'" }
-    if ($script:UiUx -cne 'Có' -and $script:UiUx -cne 'Không') { Add-Err $Name $ln "mục 2 thiếu 'Đổi UI/UX: Có | Không'"; $script:UiUx = '' }
-    if ($script:Tech -cne 'Có' -and $script:Tech -cne 'Không') { Add-Err $Name $ln "mục 2 thiếu 'Công nghệ mới: Có | Không'"; $script:Tech = '' }
+    else {
+        $hit = $false
+        foreach ($pp in $SlugPrefixes) {
+            if ($Slug.StartsWith($pp[0], [StringComparison]::Ordinal)) {
+                $hit = $true
+                if ($script:Pipe -cne $pp[1]) { Add-Err $Name $ln "slug $($pp[0])* phải có Pipeline '$($pp[1])'" }
+                break
+            }
+        }
+        if (-not $hit) {
+            for ($j = 2; $j -lt $SlugPrefixes.Count; $j++) {
+                if ($script:Pipe -ceq $SlugPrefixes[$j][1]) { Add-Err $Name $ln "Pipeline '$($script:Pipe)' phải dùng slug $($SlugPrefixes[$j][0])* (hồ sơ '$Slug')" }
+            }
+        }
+    }
+    # Việc loại B (verify --stage report, trừ Phân tích): chỉ bắt buộc Pipeline; Tính năng có thì phải là slug.
+    $light = ($script:Stage -eq 'report' -and $script:Pipe -cne 'Phân tích')
+    if ($light) { $script:UiUx = ''; $script:Tech = '' }
+    else {
+        if ($script:UiUx -cne 'Có' -and $script:UiUx -cne 'Không') { Add-Err $Name $ln "mục 2 thiếu 'Đổi UI/UX: Có | Không'"; $script:UiUx = '' }
+        if ($script:Tech -cne 'Có' -and $script:Tech -cne 'Không') { Add-Err $Name $ln "mục 2 thiếu 'Công nghệ mới: Có | Không'"; $script:Tech = '' }
+    }
     # Tính năng = thư mục spec = tag tính năng của spec; slug hồ sơ có thể khác (bug-*, refactor-*, auto-*...).
     $feat = (Get-OptVal (Get-Field $block 'Tính năng')).Replace('`', '')
-    if (-not $feat) { Add-Err $Name $ln "mục 2 thiếu 'Tính năng' (slug tính năng = thư mục spec = tag; Feature: trùng slug hồ sơ)" }
+    if (-not $feat) { if (-not $light) { Add-Err $Name $ln "mục 2 thiếu 'Tính năng' (slug tính năng = thư mục spec = tag; Feature: trùng slug hồ sơ)" } }
     elseif ($feat -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*$') { Add-Err $Name $ln "Tính năng '$feat' phải là slug [a-z0-9-]" }
     elseif ($script:Pipe -ceq 'Feature' -and $feat -cne $Slug) { Add-Err $Name $ln "Pipeline Feature: Tính năng '$feat' phải trùng slug hồ sơ '$Slug'" }
 }
@@ -331,6 +431,16 @@ function Set-NeedReviews {
     elseif ($p -ceq 'Automation') { & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p" }
     elseif ($p -ceq 'Thiết kế test') { & $add 'qc-manager' "Pipeline $p" }
     elseif ($p -ceq 'Dọn dẹp') { & $add 'tech-lead' "Pipeline $p" }
+    # Loại A mới (hợp đồng pipeline): review bắt buộc ngoài luật chung bên dưới.
+    elseif ($p -ceq 'Nâng cấp') {
+        & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p"; & $add 'technical-consultant' "Pipeline $p"
+        if ($script:ImpMax -ge 3) { & $add 'solution-architect' "mức ảnh hưởng $($lv[$script:ImpMax])" }
+    }
+    elseif (@('Migration', 'Gỡ tính năng', 'Hiệu năng') -ccontains $p) { & $add 'solution-architect' "Pipeline $p"; & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p" }
+    elseif ($p -ceq 'Hạ tầng') { & $add 'tech-lead' "Pipeline $p"; & $add 'solution-architect' "Pipeline $p" }
+    elseif ($p -ceq 'Sửa dữ liệu') { & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p" }
+    elseif ($p -ceq 'UI từ thiết kế') { & $add 'ui-ux-engineer' "Pipeline $p"; & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p" }
+    elseif ($p -ceq 'Thiết kế UI/UX') { & $add 'ui-ux-engineer' "Pipeline $p" }
     if ($script:UiUx -ceq 'Có') { & $add 'ui-ux-engineer' 'Đổi UI/UX: Có' }
     if ($script:Tech -ceq 'Có') { & $add 'technical-consultant' 'Công nghệ mới: Có' }
     elseif ($script:ImpMax -ge 3) { & $add 'technical-consultant' "mức ảnh hưởng $($lv[$script:ImpMax])" }
@@ -377,18 +487,23 @@ function Test-ReviewFile([string]$Feature, [string]$Role, [string]$Why) {
     }
 }
 
+function Test-WorkPlan([string]$Feature) {
+    # Kế hoạch tổng (agent planner): mọi việc đang làm có hạng mục, thứ tự, phụ thuộc trong docs/work-plan.md.
+    $root = Find-Project $Feature
+    if (-not $root) { return }
+    $slug = Split-Path (Resolve-Path -LiteralPath $Feature).Path -Leaf
+    $wp = Join-Path $root 'docs\work-plan.md'
+    if (-not (Test-Path -LiteralPath $wp -PathType Leaf)) { Add-Err 'docs/work-plan.md' 0 'không có kế hoạch tổng — agent planner lập theo templates/work-plan.md trước checkpoint' }
+    # Dòng bảng chứa nguyên slug: hai bên không phải [a-z0-9-] (so-du-v2 không thoả so-du).
+    elseif (-not @([IO.File]::ReadAllLines($wp, $Utf8) | Where-Object { $_ -match '^[ \t]*\|' -and $_ -cmatch ('(?<![a-z0-9-])' + [regex]::Escape($slug) + '(?![a-z0-9-])') }).Count) {
+        Add-Err 'docs/work-plan.md' 0 "chưa có hạng mục cho $slug — agent planner cập nhật"
+    }
+}
+
 function Test-Gates([string]$Feature, [string]$Stage) {
     $root = Find-Project $Feature
-    $slug = Split-Path (Resolve-Path -LiteralPath $Feature).Path -Leaf
     if ($Stage -eq 'plan') {
-        # Kế hoạch tổng (agent planner): mọi việc đang làm có hạng mục, thứ tự, phụ thuộc trong docs/work-plan.md.
-        if ($root) {
-            $wp = Join-Path $root 'docs\work-plan.md'
-            if (-not (Test-Path -LiteralPath $wp -PathType Leaf)) { Add-Err 'docs/work-plan.md' 0 'không có kế hoạch tổng — agent planner lập theo templates/work-plan.md trước checkpoint' }
-            elseif (-not @([IO.File]::ReadAllLines($wp, $Utf8) | Where-Object { $_ -match '^[ \t]*\|' -and $_.Contains($slug) }).Count) {
-                Add-Err 'docs/work-plan.md' 0 "chưa có hạng mục cho $slug — agent planner cập nhật"
-            }
-        }
+        Test-WorkPlan $Feature
         foreach ($role in $script:Reviews.Keys) { Test-ReviewFile $Feature $role $script:Reviews[$role] }
         Test-ReviewFile $Feature 'reviewer-plan' 'cổng kế hoạch, bắt buộc'
         $rp = Join-Path $Feature 'reviews\reviewer-plan.md'
@@ -417,6 +532,145 @@ function Test-Gates([string]$Feature, [string]$Stage) {
             }
         }
     }
+}
+
+# ---------- loại pipeline, chạy trên môi trường thật, báo cáo (loại B) ----------
+
+function Get-PipeOf([string]$Feature) {
+    # Giá trị Pipeline ở mục 2 của analysis.md (rỗng nếu chưa có) — chọn bộ kiểm theo loại việc.
+    $p = Join-Path $Feature 'analysis.md'
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return '' }
+    $lines = [IO.File]::ReadAllLines($p, $Utf8)
+    $sec = Find-Section $lines '2. Phạm vi'
+    if (-not $sec) { return '' }
+    Get-OptVal (Get-Field $lines[$sec[0]..($sec[1] - 1)] 'Pipeline')
+}
+
+function Test-RowEmpty($Cells) { foreach ($c in $Cells) { if ($c) { return $false } }; $true }
+
+function Test-HasContent($Lines, $Sec) {
+    # Mục báo cáo có nội dung thật: dòng chữ (không tính heading, gạch đầu dòng rỗng, comment <!-- -->) hoặc dòng dữ liệu
+    # bảng có ô không rỗng — header bảng không tính (bảng template chưa điền là mục rỗng).
+    $inc = $false; $hdr = $false
+    for ($i = $Sec[0] + 1; $i -lt $Sec[1]; $i++) {
+        $t = Trim-Ws $Lines[$i]
+        if ($inc) { if ($t.Contains('-->')) { $inc = $false }; continue }
+        if ($t.StartsWith('<!--', [StringComparison]::Ordinal)) { if (-not $t.Contains('-->')) { $inc = $true }; continue }
+        $c = Get-Cells $Lines[$i]
+        if ($null -ne $c) {
+            if (Test-Separator $c) { continue }
+            if (-not $hdr) { $hdr = $true; continue }
+            if (-not (Test-RowEmpty $c)) { return $true }
+            continue
+        }
+        $hdr = $false
+        if (-not $t -or $t -eq '-' -or $t.StartsWith('#')) { continue }
+        return $true
+    }
+    $false
+}
+
+$ProdRunCols = @('Lần', 'Môi trường', 'Lệnh / script', 'User duyệt', 'Kết quả', 'Đối soát')
+
+function Test-ProdRuns([string]$Feature, [string]$Pipe) {
+    # prod-runs.md: mỗi lần chạy trên môi trường thật một dòng, user duyệt từng lần (nguyên văn), có kết quả + đối soát.
+    $name = 'prod-runs.md'; $path = Join-Path $Feature 'prod-runs.md'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Add-Err $name 0 "không tồn tại — Pipeline $Pipe chạy trên môi trường thật: điều phối viên ghi mỗi lần chạy (Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát)"; return
+    }
+    $lines = [IO.File]::ReadAllLines($path, $Utf8)
+    $t = Get-Table $lines 0 $lines.Count
+    if (-not $t.Header) { Add-Err $name 0 'thiếu bảng (Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát)'; return }
+    $idx = New-Object 'int[]' $ProdRunCols.Count; $miss = $false
+    for ($j = 0; $j -lt $ProdRunCols.Count; $j++) {
+        $idx[$j] = Get-Col $t.Header $ProdRunCols[$j]
+        if ($idx[$j] -lt 0) { Add-Err $name 0 "bảng thiếu cột '$($ProdRunCols[$j])'"; $miss = $true }
+    }
+    if ($miss) { return }
+    $rows = 0
+    foreach ($r in $t.Rows) {
+        if (Test-RowEmpty $r.Cells) { continue }
+        $rows++
+        for ($j = 0; $j -lt $ProdRunCols.Count; $j++) { if (-not (Get-Cell $r.Cells $idx[$j])) { Add-Err $name $r.Line "thiếu '$($ProdRunCols[$j])'" } }
+        $u = Get-Cell $r.Cells $idx[3]
+        if ($u -and $u -cnotmatch '^user duyệt [0-9]{4}-[0-9]{2}-[0-9]{2}: ".+"$') { Add-Err $name $r.Line "'User duyệt' phải dạng user duyệt <yyyy-mm-dd>: `"<nguyên văn>`" (duyệt từng lần)" }
+    }
+    if (-not $rows) { Add-Err $name 0 'chưa có lần chạy nào — mỗi lần chạy trên môi trường thật một dòng' }
+}
+
+function Test-Report([string]$Feature, [string]$Pipe0) {
+    # Việc loại B — đầu ra là báo cáo (verify --stage report): analysis.md chỉ cần mục 1–3 (Phân tích: đầy đủ như verify
+    # plan); report.md đủ các mục ## bắt buộc của loại, mỗi mục có nội dung, không còn placeholder; vài mục phải là bảng.
+    $ap = Join-Path $Feature 'analysis.md'
+    if ($Pipe0 -ceq 'Phân tích') { Test-Analysis $ap }
+    else {
+        $lines = Read-Lines $ap
+        if ($null -ne $lines) {
+            Test-Placeholders 'analysis.md' $lines
+            $keys = @('1. Mục tiêu', '2. Phạm vi', '3. '); $names = @('1. Mục tiêu', '2. Phạm vi', '3. Góc nhìn người dùng')
+            for ($i = 0; $i -lt 3; $i++) {
+                $sec = Find-Section $lines $keys[$i]
+                if (-not $sec) { Add-Err 'analysis.md' 0 ("thiếu mục '## $($names[$i])'" + $(if ($i -eq 2) { ' (người đọc báo cáo: ai đọc, đọc để quyết định gì)' } else { '' })) }
+                elseif (-not (Test-HasContent $lines $sec)) { Add-Err 'analysis.md' ($sec[0] + 1) "mục '$($names[$i])' trống" }
+            }
+            Test-ScopeFields 'analysis.md' $lines (Split-Path (Resolve-Path -LiteralPath $Feature).Path -Leaf)
+        }
+    }
+    $rp = Join-Path $Feature 'report.md'
+    if ($Pipe0 -cne 'Phân tích' -and -not (Test-Path -LiteralPath $rp -PathType Leaf)) { Add-Err 'report.md' 0 'không tồn tại — viết theo template báo cáo của Pipeline' }
+    $p = $script:Pipe
+    if ($p -and $ReportSections.Contains($p) -and $Pipe0 -cne 'Phân tích' -and (Test-Path -LiteralPath $rp -PathType Leaf)) {
+        $name = 'report.md'; $lines = [IO.File]::ReadAllLines($rp, $Utf8)
+        Test-Placeholders $name $lines
+        foreach ($s in $ReportSections[$p]) {
+            $sec = Find-Section $lines $s
+            if (-not $sec) { Add-Err $name 0 "thiếu mục '## $s' (bắt buộc cho Pipeline $p)"; continue }
+            $ln = $sec[0] + 1
+            if (-not (Test-HasContent $lines $sec)) { Add-Err $name $ln "mục '$s' trống"; continue }
+            $t = Get-Table $lines $sec[0] $sec[1]
+            if ($p -ceq 'Sự cố' -and $s -ceq 'Action items') {
+                $c = Get-Col $t.Header 'Hạng mục'
+                if (-not $t.Header -or $c -lt 0) { Add-Err $name $ln "mục 'Action items' phải là bảng có cột 'Hạng mục'"; continue }
+                foreach ($r in $t.Rows) { if (-not (Test-RowEmpty $r.Cells) -and -not (Get-Cell $r.Cells $c)) { Add-Err $name $r.Line "action item thiếu 'Hạng mục'" } }
+            }
+            elseif (($p -ceq 'Review' -or $p -ceq 'Audit bảo mật') -and $s -ceq 'Phát hiện') {
+                $c = Get-Col $t.Header 'Mức'
+                if (-not $t.Header -or $c -lt 0) { Add-Err $name $ln "mục 'Phát hiện' phải là bảng có cột 'Mức' (S1–S4)"; continue }
+                foreach ($r in $t.Rows) {
+                    $v = Get-Cell $r.Cells $c
+                    if (-not (Test-RowEmpty $r.Cells) -and $v -cnotmatch '^S[1-4]$') { Add-Err $name $r.Line "mức '$v' không hợp lệ (S1–S4)" }
+                }
+            }
+            elseif ($p -ceq 'Review' -and $s -ceq 'Kết luận') {
+                $v = Get-OptVal (Get-Field $lines[$sec[0]..($sec[1] - 1)] 'Kết luận')
+                if ($v -cne 'ĐẠT' -and $v -cne 'CHƯA ĐẠT') { Add-Err $name $ln "mục 'Kết luận' thiếu '**Kết luận:** ĐẠT | CHƯA ĐẠT'" }
+            }
+            elseif ($p -ceq 'Kiểm thử' -and $s -ceq 'Kết quả') {
+                if (-not $t.Header) { Add-Err $name $ln "mục 'Kết quả' phải là bảng có cột 'PASS', 'FAIL', 'BLOCKED'"; continue }
+                foreach ($c in @('PASS', 'FAIL', 'BLOCKED')) { if ((Get-Col $t.Header $c) -lt 0) { Add-Err $name $ln "bảng 'Kết quả' thiếu cột '$c'" } }
+            }
+            elseif ($p -ceq 'Lập kế hoạch' -and $s -ceq 'Ước lượng') {
+                $c = Get-Col $t.Header 'Căn cứ'
+                if (-not $t.Header -or $c -lt 0) { Add-Err $name $ln "mục 'Ước lượng' phải là bảng có cột 'Căn cứ'"; continue }
+                foreach ($r in $t.Rows) { if (-not (Test-RowEmpty $r.Cells) -and -not (Get-Cell $r.Cells $c)) { Add-Err $name $r.Line "ước lượng '$($r.Cells[0])' thiếu 'Căn cứ'" } }
+            }
+        }
+    }
+    if ($Pipe0 -ceq 'Release') { Test-ProdRuns $Feature $Pipe0 }
+    Test-ReviewFile $Feature 'reviewer-done' 'cổng hoàn thành, bắt buộc'
+    $rd = Join-Path $Feature 'reviews\reviewer-done.md'
+    if (Test-Path -LiteralPath $rd -PathType Leaf) {
+        $at = (Get-Item -LiteralPath $rd).LastWriteTimeUtc
+        # Release: reviewer-done soát sau lần chạy trên môi trường thật cuối cùng.
+        $cmp = @('report.md', 'analysis.md'); if ($Pipe0 -ceq 'Release') { $cmp += 'prod-runs.md' }
+        foreach ($f in $cmp) {
+            $fp = Join-Path $Feature $f
+            if ((Test-Path -LiteralPath $fp -PathType Leaf) -and (Get-Item -LiteralPath $fp).LastWriteTimeUtc -gt $at) {
+                Add-Err 'reviews/reviewer-done.md' 0 "cũ hơn $f — reviewer đánh giá lại trên phiên bản cuối"
+            }
+        }
+    }
+    Test-WorkPlan $Feature
 }
 
 function Test-Impact {
@@ -853,9 +1107,10 @@ function Test-Acceptance([string]$Path, [string]$Stage) {
     $fields = if ($Stage -eq 'tests') { $ScenarioFields + 'Kỹ thuật' } else { $ScenarioFields }
 
     $scenarioLine = @{}
+    $fm = Get-FenceMask $lines
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $m = [regex]::Match($lines[$i], '^###[ \t]+(TS-[0-9]+)([^A-Za-z0-9]|$)')
-        if (-not $m.Success) { continue }
+        if ($fm[$i] -or -not $m.Success) { continue }
         $sid = $m.Groups[1].Value
         if (-not $script:ScenarioIds.Add($sid)) { Add-Err $name ($i + 1) "trùng ID $sid" }
         $scenarioLine[$sid] = $i + 1
@@ -942,7 +1197,7 @@ $script:TaskOrder = New-Object System.Collections.ArrayList
 $script:ArchTasks = New-Object System.Collections.ArrayList
 $script:ArchLine = 0
 $script:Reviews = [ordered]@{}
-$script:Pipe = ''; $script:UiUx = ''; $script:Tech = ''; $script:ImpMax = 0
+$script:Pipe = ''; $script:UiUx = ''; $script:Tech = ''; $script:ImpMax = 0; $script:Stage = ''
 
 # Quyết định của user ở cột Vì sao: có động từ rõ, không chỉ chữ "user".
 $UserDecision = 'user (yêu cầu|quyết định|đồng ý)'
@@ -952,9 +1207,10 @@ function Get-Op([string]$Op) { $Op.Trim().Replace('xóa', 'xoá') }
 
 function Test-TaskDetails([string]$Name, $Lines, $TaskIds) {
     $heads = [ordered]@{}
+    $fm = Get-FenceMask $Lines
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         $m = [regex]::Match($Lines[$i], '^###[ \t]+(T[0-9]+)([^A-Za-z0-9]|$)')
-        if ($m.Success -and -not $heads.Contains($m.Groups[1].Value)) { $heads[$m.Groups[1].Value] = $i }
+        if (-not $fm[$i] -and $m.Success -and -not $heads.Contains($m.Groups[1].Value)) { $heads[$m.Groups[1].Value] = $i }
     }
     foreach ($tid in ($TaskIds | Sort-Object { [int]$_.Substring(1) })) {
         if (-not $heads.Contains($tid)) { Add-Err $Name 0 "$tid thiếu mục chi tiết '### $tid — <tên>'" }
@@ -1051,7 +1307,13 @@ function Test-Changelog([string]$Feature) {
     if ($null -eq $lines) { return }
     $t = Get-Table $lines 0 $lines.Count
     $ct = Get-Col $t.Header 'Task'; $co = Get-Col $t.Header 'Thao tác'; $cp = Get-Col $t.Header 'Đường dẫn'; $cw = Get-Col $t.Header 'Vì sao'
-    $last = [ordered]@{}; $logged = New-Set
+    # Hệ thống file không phân biệt hoa/thường (Windows, macOS mặc định) → so đường dẫn không phân biệt hoa/thường (chữ
+    # ASCII), để đổi tên chỉ khác hoa/thường (xoá src/Foo.ts + tạo src/foo.ts) không bị báo "file vẫn còn".
+    $root = Find-Project $Feature
+    $fsci = Test-FsCaseInsensitive $root
+    $last = New-Object System.Collections.Specialized.OrderedDictionary ([StringComparer]::Ordinal)
+    $disp = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $logged = New-Set
     foreach ($r in $t.Rows) {
         $tid = Get-Cell $r.Cells $ct; $op = Get-Op (Get-Cell $r.Cells $co); $why = Get-Cell $r.Cells $cw
         $pm = [regex]::Match((Get-Cell $r.Cells $cp), '`([^`]+)`')
@@ -1072,22 +1334,35 @@ function Test-Changelog([string]$Feature) {
         if (-not $script:PlanSet.Contains($key) -and -not $why.Contains('Phát sinh')) {
             Add-Err 'changelog.md' $r.Line "$op $p ngoài kế hoạch $tid — ghi 'Phát sinh: <lý do>' ở cột Vì sao"
         }
-        $last[$p] = $op
+        $pk = if ($fsci) { ConvertTo-AsciiLower $p } else { $p }
+        $last[$pk] = $op; $disp[$pk] = $p
     }
     foreach ($k in $script:Plan) {
         if (-not $logged.Contains($k)) { $s = $k.Split('|'); Add-Err 'changelog.md' 0 "$($s[0]) kế hoạch $($s[1]) $($s[2]) chưa có trong changelog" }
     }
-    $root = Find-Project $Feature
     if (-not $root) { return }
-    foreach ($p in $last.Keys) {
-        if ($last[$p] -ne 'xoá') { [void]$script:ChangedPaths.Add($p) }
+    foreach ($pk in @($last.Keys)) {
+        $p = $disp[$pk]; $op = $last[$pk]
+        if ($op -ne 'xoá') { [void]$script:ChangedPaths.Add($p) }
         $exists = Test-Path -LiteralPath (Join-Path $root $p) -PathType Leaf
-        if ($last[$p] -eq 'xoá' -and $exists) { Add-Err $p 0 'changelog ghi xoá nhưng file vẫn còn' }
-        elseif ($last[$p] -ne 'xoá' -and -not $exists) { Add-Err $p 0 "changelog ghi $($last[$p]) nhưng file không tồn tại" }
+        if ($op -eq 'xoá' -and $exists) { Add-Err $p 0 'changelog ghi xoá nhưng file vẫn còn' }
+        elseif ($op -ne 'xoá' -and -not $exists) { Add-Err $p 0 "changelog ghi $op nhưng file không tồn tại" }
     }
 }
 
 # ---------- pipeline.conf ----------
+
+function Test-FsCaseInsensitive([string]$Root) {
+    # Hệ thống file không phân biệt hoa/thường: docs/pipeline.conf mở được bằng DOCS/PIPELINE.CONF (giống bản sh).
+    [bool]($Root -and (Test-Path -LiteralPath (Join-Path $Root 'DOCS/PIPELINE.CONF') -PathType Leaf))
+}
+
+function ConvertTo-AsciiLower([string]$S) {
+    # Chỉ đổi chữ ASCII (như tolower của awk chạy C locale) để hai bản cho cùng kết quả.
+    $c = $S.ToCharArray()
+    for ($i = 0; $i -lt $c.Length; $i++) { if ($c[$i] -ge [char]'A' -and $c[$i] -le [char]'Z') { $c[$i] = [char]([int]$c[$i] + 32) } }
+    -join $c
+}
 
 function Find-Project([string]$Start) {
     # Đi ngược lên tìm docs/pipeline.conf; trả về thư mục gốc project hoặc $null.
@@ -1177,19 +1452,30 @@ function Test-Freeze([string]$Feature) {
         if ((Get-Sha $acc) -cne (Get-IniValue $cur 'acceptance')) { Add-Err 'acceptance.md' 0 'ĐÃ BỊ SỬA sau khi đóng băng (hash lệch) — không được báo hoàn thành' }
         if (-not (Test-ReadOnly $acc)) { Add-Err 'acceptance.md' 0 'không còn read-only' }
     }
+    Test-FrozenLints $Feature $cur
+    Test-FrozenSpecs $Feature $cur
+}
+
+function Test-FrozenLints([string]$Feature, $Cur) {
+    # Lint config/conventions đã đóng băng cùng acceptance còn nguyên. Dòng "rel sha": rel có thể chứa dấu cách.
     $current = Get-LintFiles $Feature
     $frozen = [ordered]@{}
-    foreach ($p in $cur.Pairs) { if ($p[0] -ceq 'lint') { $k = $p[1].LastIndexOf(' '); $frozen[$p[1].Substring(0, $k)] = $p[1].Substring($k + 1) } }
+    foreach ($p in $Cur.Pairs) { if ($p[0] -ceq 'lint') { $k = $p[1].LastIndexOf(' '); $frozen[$p[1].Substring(0, $k)] = $p[1].Substring($k + 1) } }
     foreach ($rel in $frozen.Keys) {
         if (-not $current.Contains($rel)) { Add-Err $rel 0 'file lint đã đóng băng bị xoá/bỏ khỏi pipeline.conf' }
-        elseif ((Get-Sha $current[$rel]) -cne $frozen[$rel]) { Add-Err $rel 0 "lint config/conventions bị sửa sau khi đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only'" }
+        elseif ((Get-Sha $current[$rel]) -cne $frozen[$rel]) { Add-Err $rel 0 "lint config/conventions bị sửa sau khi đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only --reason'" }
     }
     foreach ($rel in $current.Keys) {
-        if (-not $frozen.Contains($rel)) { Add-Err $rel 0 "lint config mới chưa được đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only'" }
+        if (-not $frozen.Contains($rel)) { Add-Err $rel 0 "lint config mới chưa được đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only --reason'" }
     }
+}
+
+function Test-FrozenSpecs([string]$Feature, $Cur) {
+    # Spec/concept Gauge đã đóng băng cùng acceptance còn nguyên.
     $root = Find-Project $Feature
-    foreach ($p in $cur.Pairs) {
-        if ($p[0] -cne 'spec' -or -not $root) { continue }
+    if (-not $root) { return }
+    foreach ($p in $Cur.Pairs) {
+        if ($p[0] -cne 'spec') { continue }
         $k = $p[1].LastIndexOf(' '); $rel = $p[1].Substring(0, $k)
         $path = Join-Path $root $rel
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Add-Err $rel 0 'spec/concept Gauge đã đóng băng cùng acceptance bị xoá' }
@@ -1216,16 +1502,25 @@ function Test-GaugeReport([string]$Feature) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         Add-Err $rel 0 'không có báo cáo Gauge — thêm plugin json-report vào manifest.json rồi chạy lượt cuối (pipeline-check run e2e)'; return
     }
-    $status = @{}
+    # Scenario data table: mỗi dòng bảng là một mục riêng cùng tag (có tableRowIndex) → giữ hết, theo thứ tự báo cáo.
+    $entries = New-Object System.Collections.ArrayList
     foreach ($s in @(([IO.File]::ReadAllText($path, $Utf8) | ConvertFrom-Json).specResults)) {
         $file = "$($s.fileName)".Replace('\', '/')
-        foreach ($sc in @($s.scenarios)) { foreach ($t in @($sc.tags)) { $status["$file|$t"] = "$($sc.executionStatus)" } }
+        foreach ($sc in @($s.scenarios)) { foreach ($t in @($sc.tags)) { [void]$entries.Add(@{ Key = "$file|$t"; St = "$($sc.executionStatus)" }) } }
     }
     foreach ($g in $script:GaugeLinks) {
-        $tail = Get-SpecTail $g.Rel; $tag = $g.Sid.ToLowerInvariant(); $st = $null
-        foreach ($k in $status.Keys) { if ($k -ceq "$tail|$tag" -or $k.EndsWith("/$tail|$tag", [StringComparison]::Ordinal)) { $st = $status[$k]; break } }
-        if (-not $st) { Add-Err $rel 0 "$($g.Sid) ($($g.Rel)) không có trong báo cáo Gauge — chưa chạy trong lượt cuối" }
-        elseif ($st -cne 'passed') { Add-Err $rel 0 "$($g.Sid) ($($g.Rel)) = $st trong báo cáo Gauge" }
+        # Mọi mục mang tag (mọi dòng data table) phải passed; báo trạng thái của mục không passed đầu tiên.
+        $tail = Get-SpecTail $g.Rel; $tag = $g.Sid.ToLowerInvariant(); $n = 0; $b = 0; $first = ''
+        foreach ($e in $entries) {
+            if ($e.Key -ceq "$tail|$tag" -or $e.Key.EndsWith("/$tail|$tag", [StringComparison]::Ordinal)) {
+                $n++; if ($e.St -cne 'passed') { $b++; if ($b -eq 1) { $first = if ($e.St) { $e.St } else { '?' } } }
+            }
+        }
+        if (-not $n) { Add-Err $rel 0 "$($g.Sid) ($($g.Rel)) không có trong báo cáo Gauge — chưa chạy trong lượt cuối" }
+        elseif ($b) {
+            $more = if ($n -gt 1) { " ($b/$n mục data table không passed)" } else { '' }
+            Add-Err $rel 0 "$($g.Sid) ($($g.Rel)) = $first trong báo cáo Gauge$more"
+        }
     }
     $at = (Get-Item -LiteralPath $path).LastWriteTimeUtc
     $files = @($script:ChangedPaths) + @($script:GaugeLinks | ForEach-Object { $_.Rel })
@@ -1238,15 +1533,56 @@ function Test-GaugeReport([string]$Feature) {
     }
 }
 
+function Get-UsedConcepts([string]$Root, $SpecRels, $CptRels) {
+    # Concept (*.cpt dưới specs.dir) được spec dùng — trực tiếp hoặc qua concept khác. Step khớp heading concept theo dạng
+    # Get-StepKey ("..." và <...> → {}); step có bảng ở cuối khớp heading có thêm 1 tham số <table>.
+    $used = New-Set; $concepts = New-Object System.Collections.ArrayList
+    foreach ($rel in $SpecRels) {
+        foreach ($l in [IO.File]::ReadAllLines((Join-Path $Root $rel), $Utf8)) {
+            $m = [regex]::Match($l, '^\*[ \t]+(.*)$'); if ($m.Success) { [void]$used.Add((Get-StepKey $m.Groups[1].Value)) }
+        }
+    }
+    foreach ($rel in $CptRels) {
+        if (-not $rel) { continue }
+        $c = $null
+        foreach ($l in [IO.File]::ReadAllLines((Join-Path $Root $rel), $Utf8)) {
+            $m = [regex]::Match($l, '^#[ \t]+(.*)$')
+            if ($m.Success) { $c = @{ Key = (Get-StepKey $m.Groups[1].Value); File = $rel; Steps = (New-Object System.Collections.ArrayList); Done = $false }; [void]$concepts.Add($c); continue }
+            $m = [regex]::Match($l, '^\*[ \t]+(.*)$'); if ($c -and $m.Success) { [void]$c.Steps.Add((Get-StepKey $m.Groups[1].Value)) }
+        }
+    }
+    $out = New-Set
+    do {
+        $ch = $false
+        foreach ($c in $concepts) {
+            if ($c.Done) { continue }
+            $k = $c.Key
+            if ($used.Contains($k) -or ($k.EndsWith(' {}') -and $used.Contains($k.Substring(0, $k.Length - 3)))) {
+                $c.Done = $true; $ch = $true; [void]$out.Add($c.File)
+                foreach ($st in $c.Steps) { [void]$used.Add($st) }
+            }
+        }
+    } while ($ch)
+    , $out
+}
+
 function Get-SpecHashes {
-    # Spec Gauge mà acceptance trỏ tới + concept cùng thư mục: expected nằm trong đó nên đóng băng cùng acceptance.
-    $out = @{}
+    # Spec Gauge mà acceptance trỏ tới + concept đóng băng cùng acceptance (expected nằm trong đó): mọi *.cpt cùng thư mục
+    # spec + mọi concept dưới specs.dir mà spec dùng (trực tiếp hoặc gián tiếp).
+    $out = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($Ordinal)
+    $root = $null; $specRels = New-Object System.Collections.ArrayList
     foreach ($g in $script:GaugeLinks) {
+        $root = $g.Root
+        if (-not $specRels.Contains($g.Rel)) { [void]$specRels.Add($g.Rel) }
         $out[$g.Rel] = Get-Sha $g.Path
         $k = $g.Rel.LastIndexOf('/'); $relDir = if ($k -ge 0) { $g.Rel.Substring(0, $k + 1) } else { '' }
         foreach ($f in [IO.Directory]::GetFiles((Split-Path $g.Path -Parent))) {
             if ($f.EndsWith('.cpt')) { $out["$relDir$([IO.Path]::GetFileName($f))"] = Get-Sha $f }
         }
+    }
+    if ($root -and $specRels.Count) {
+        $cpts = Get-SpecFiles (Get-AllPaths $root) (Read-Conf $root) '.cpt'
+        foreach ($rel in (Get-UsedConcepts $root $specRels $cpts)) { if ($rel) { $out[$rel] = Get-Sha (Join-Path $root $rel) } }
     }
     $sorted = [ordered]@{}
     foreach ($k in (Sort-Ordinal @($out.Keys))) { if ($k) { $sorted[$k] = $out[$k] } }
@@ -1290,10 +1626,17 @@ function Invoke-Freeze([string]$Feature, [bool]$LintOnly, [string]$Reason) {
         Finish 'PASS — lint config đã đóng băng lại'
     }
 
-    if ($cur -and (Test-Path -LiteralPath $acc) -and (Get-Sha $acc) -cne (Get-IniValue $cur 'acceptance') -and
-        (Get-Status ([IO.File]::ReadAllLines($acc, $Utf8))) -ceq 'FROZEN') {
-        Add-Err 'acceptance.md' 0 'acceptance đang FROZEN và đã bị sửa — không đóng băng lại tại chỗ; bắt đầu lại từ bước 1 (pipeline-check restart)'
-        Finish
+    # Đã đóng băng (có [current]): freeze chạy lại không được hợp thức hoá thứ đã bị sửa. Chưa done: acceptance hoặc
+    # spec/concept Gauge lệch hash → restart (bất kể dòng trạng thái); lint lệch → chỉ qua bằng --lint-only --reason.
+    # Đã done: giữ luật cũ — acceptance FROZEN bị sửa thì từ chối.
+    if ($cur) {
+        $doneAt = Get-IniValue $cur 'done_at'
+        if ((Test-Path -LiteralPath $acc) -and (Get-Sha $acc) -cne (Get-IniValue $cur 'acceptance') -and
+            (-not $doneAt -or (Get-Status ([IO.File]::ReadAllLines($acc, $Utf8))) -ceq 'FROZEN')) {
+            Add-Err 'acceptance.md' 0 'đã đóng băng rồi bị sửa (hash lệch) — không đóng băng lại tại chỗ, kể cả khi trạng thái đổi về DRAFT; bắt đầu lại từ bước 1 (pipeline-check restart)'
+        }
+        if (-not $doneAt) { Test-FrozenSpecs $Feature $cur; Test-FrozenLints $Feature $cur }
+        if ($Errors.Count) { Write-Output 'Không đóng băng lại: file đã đóng băng bị sửa.'; Finish }
     }
 
     Test-Analysis (Join-Path $Feature 'analysis.md')
@@ -1386,6 +1729,8 @@ function Remove-Archives([string]$Feature, $Ini, $ToDelete) {
 }
 
 function Invoke-Restart([string]$Feature, [string]$Reason) {
+    # Đường dẫn tuyệt đối: so với FullName của Get-ChildItem (đường dẫn tương đối làm xoá nhầm bản vừa lưu trữ).
+    if (Test-Path -LiteralPath $Feature -PathType Container) { $Feature = (Resolve-Path -LiteralPath $Feature).Path }
     $acc = Join-Path $Feature 'acceptance.md'
     $fz = Join-Path $Feature 'freeze.ini'
     if (-not $Reason) { Add-Err 'restart' 0 'cần --reason'; Finish }
@@ -1413,6 +1758,7 @@ function Invoke-Restart([string]$Feature, [string]$Reason) {
 }
 
 function Invoke-Cleanup([string]$Feature) {
+    if (Test-Path -LiteralPath $Feature -PathType Container) { $Feature = (Resolve-Path -LiteralPath $Feature).Path }
     $fz = Join-Path $Feature 'freeze.ini'
     $ini = Read-Ini $fz
     $cur = Get-Section $ini 'current'
@@ -1743,45 +2089,82 @@ function Invoke-Lessons([string]$Dir) {
 # Đợt = nhóm task chạy cùng lúc được: mọi phụ thuộc đã xong (hoặc ở đợt trước) và không chung file trong bảng Output.
 # "Giao ngay" = task của đợt 1 chưa chạy — điều phối viên giao hết cùng lúc, chạy lại lệnh mỗi khi một task xong.
 function Invoke-Waves([string]$Feature) {
+    # Trạng thái hợp lệ (templates/task-breakdown.md): todo | doing | done | blocked (<lý do>) — không phân biệt hoa/thường.
+    # Phụ thuộc: T<n> cách nhau bằng dấu phẩy/khoảng trắng (t1 = T1), không có thì — hoặc -; dạng khác (T1–T3, "T1 (API)") là lỗi.
+    # File của task: cột "Đường dẫn" của bảng trong mục "### T<n>" (bỏ backtick, bỏ ./ đầu); heading khác kết thúc mục task.
     $lines = Read-Lines (Join-Path $Feature 'tasks.md')
     if ($null -eq $lines) { Finish }
     $sec = Find-Section $lines 'Tổng quan'
     if (-not $sec) { Add-Err 'tasks.md' 0 "thiếu mục '## Tổng quan'"; Finish }
     $t = Get-Table $lines $sec[0] $sec[1]; $dc = Get-Col $t.Header 'Phụ thuộc'; $sc = Get-Col $t.Header 'Trạng thái'
-    $ord = New-Object System.Collections.ArrayList; $st = @{}; $dep = @{}
+    if ($dc -lt 0) { Add-Err 'tasks.md' 0 "bảng Tổng quan thiếu cột 'Phụ thuộc'" }
+    if ($sc -lt 0) { Add-Err 'tasks.md' 0 "bảng Tổng quan thiếu cột 'Trạng thái'" }
+    if ($Errors.Count) { Finish }
+    $ord = New-Object System.Collections.ArrayList
+    $st = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($Ordinal)
+    $dep = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($Ordinal)
     foreach ($r in $t.Rows) {
         $id = $r.Cells[0]; if ($id -cnotmatch '^T[0-9]+$') { continue }
-        [void]$ord.Add($id); $st[$id] = Get-Cell $r.Cells $sc; $dep[$id] = Get-Cell $r.Cells $dc
-    }
-    $files = @{}; $cur = ''
-    foreach ($l in $lines) {
-        if ($l -match '^###[ \t]+T[0-9]+') { $cur = ($l -replace '^###[ \t]+', '') -replace '[^A-Za-z0-9].*$', ''; continue }
-        if ($l -match '^##?[ \t]') { $cur = ''; continue }
-        if ($cur -and $l -match '^[ \t]*\|') {
-            $m = [regex]::Match($l, '`[^`]+`')
-            if ($m.Success) { if (-not $files.ContainsKey($cur)) { $files[$cur] = New-Object System.Collections.ArrayList }; [void]$files[$cur].Add($m.Value.Trim('`')) }
+        if ($st.ContainsKey($id)) { Add-Err 'tasks.md' 0 "trùng ID $id trong bảng Tổng quan"; continue }
+        [void]$ord.Add($id); $raw = Get-Cell $r.Cells $sc; $s = ConvertTo-AsciiLower $raw
+        if ($s -cmatch '^(todo|doing|done)$' -or $s -cmatch '^blocked([ \t]*\(.*\))?$') { $st[$id] = $s }
+        else { $st[$id] = '?'; Add-Err 'tasks.md' 0 "$id trạng thái '$raw' không hợp lệ (todo | doing | done | blocked (<lý do>))" }
+        $raw = Get-Cell $r.Cells $dc; $ids = New-Object System.Collections.ArrayList; $okd = $true
+        foreach ($tok in ($raw -split '[ \t,;]+')) {
+            if (-not $tok -or $tok -ceq '—' -or $tok -ceq '-') { continue }
+            if ((ConvertTo-AsciiLower $tok) -cmatch '^t[0-9]+$') { [void]$ids.Add('T' + $tok.Substring(1)) } else { $okd = $false }
         }
+        $dep[$id] = $ids
+        if (-not $okd) { Add-Err 'tasks.md' 0 "$id phụ thuộc '$raw' không hợp lệ — ghi T<n> cách nhau bằng dấu phẩy, không có thì —" }
+    }
+    if ($Errors.Count) { Finish }
+    $files = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($Ordinal)
+    $fm = Get-FenceMask $lines; $cur = ''; $tbl = $false; $pc = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i]
+        if (-not $fm[$i] -and $l -match '^#+[ \t]') {
+            $cur = ''; $tbl = $false
+            $m = [regex]::Match($l, '^###[ \t]+(T[0-9]+)([^A-Za-z0-9]|$)')
+            if ($m.Success) { $cur = $m.Groups[1].Value }
+            continue
+        }
+        if (-not $cur) { continue }
+        $c = Get-Cells $l
+        if ($null -eq $c) { $tbl = $false; continue }
+        if (Test-Separator $c) { continue }
+        if (-not $tbl) {
+            $tbl = $true; $pc = -1
+            for ($j = 0; $j -lt $c.Count; $j++) { if ($c[$j].StartsWith('Đường dẫn', [StringComparison]::Ordinal)) { $pc = $j; break } }
+            continue
+        }
+        if ($pc -lt 0 -or $pc -ge $c.Count) { continue }
+        $v = $c[$pc]; $pm = [regex]::Match($v, '`([^`]+)`'); if ($pm.Success) { $v = $pm.Groups[1].Value }
+        $v = Trim-Ws $v; while ($v.StartsWith('./')) { $v = $v.Substring(2) }
+        if ($v) { if (-not $files.ContainsKey($cur)) { $files[$cur] = New-Object System.Collections.ArrayList }; [void]$files[$cur].Add($v) }
     }
     # done = xong; doing = đang chạy (giữ file của nó ở đợt 1, không giao lại); blocked (...) = bị chặn.
     $done = New-Set; $blk = New-Set; $run = New-Set; $pend = New-Object System.Collections.ArrayList
     foreach ($id in $ord) {
         if ($st[$id] -ceq 'done') { [void]$done.Add($id) }
         elseif ($st[$id].StartsWith('blocked')) { [void]$blk.Add($id) }
-        else { [void]$pend.Add($id); if ($st[$id] -ceq 'doing') { [void]$run.Add($id) } }
+        else {
+            [void]$pend.Add($id); if ($st[$id] -ceq 'doing') { [void]$run.Add($id) }
+            if (-not $files.ContainsKey($id)) { $Warnings.Add("tasks.md: $id không có file Output (cột Đường dẫn) — không kiểm được xung đột file") }
+        }
     }
     $ndn = $done.Count
     if ($ndn) { Write-Output ('Đã xong: ' + ((@($ord | Where-Object { $done.Contains($_) })) -join ', ')) }
     if ($blk.Count) { Write-Output ('Bị chặn: ' + ((@($ord | Where-Object { $blk.Contains($_) })) -join ', ')) }
     $w = 0; $now = New-Object System.Collections.ArrayList
     while ($pend.Count) {
-        $w++; $wf = @{}; $inw = New-Object System.Collections.ArrayList; $outs = New-Object System.Collections.ArrayList; $notes = New-Object System.Collections.ArrayList
+        $w++; $wf = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($Ordinal); $inw = New-Object System.Collections.ArrayList; $outs = New-Object System.Collections.ArrayList; $notes = New-Object System.Collections.ArrayList
         foreach ($p in 1, 2) {
             foreach ($id in $pend) {
                 if (($p -eq 1) -ne $run.Contains($id)) { continue }
                 $fl = if ($files.ContainsKey($id)) { @($files[$id]) } else { @() }
                 if ($p -eq 2) {
                     $ok = $true
-                    foreach ($d in ($dep[$id] -split '[^A-Za-z0-9]+')) { if ($d -cmatch '^T[0-9]+$' -and -not $done.Contains($d)) { $ok = $false; break } }
+                    foreach ($d in $dep[$id]) { if (-not $done.Contains($d)) { $ok = $false; break } }
                     if (-not $ok) { continue }
                     $clash = ''
                     foreach ($f in $fl) { if ($wf.ContainsKey($f)) { $clash = $f; break } }
@@ -1799,7 +2182,7 @@ function Invoke-Waves([string]$Feature) {
                 $ch = $false
                 foreach ($id in $pend) {
                     if ($waitb.Contains($id)) { continue }
-                    foreach ($d in ($dep[$id] -split '[^A-Za-z0-9]+')) { if ($blk.Contains($d) -or $waitb.Contains($d)) { [void]$waitb.Add($id); $ch = $true; break } }
+                    foreach ($d in $dep[$id]) { if ($blk.Contains($d) -or $waitb.Contains($d)) { [void]$waitb.Add($id); $ch = $true; break } }
                 }
             } while ($ch)
             $wl = @($pend | Where-Object { $waitb.Contains($_) }); $rest = @($pend | Where-Object { -not $waitb.Contains($_) })
@@ -1815,38 +2198,76 @@ function Invoke-Waves([string]$Feature) {
     Finish "PASS ($w đợt, $($ord.Count - $ndn) task chưa xong)"
 }
 
+function Get-FragmentNames([string]$Dir) {
+    # changelog/*.md (không phân biệt hoa/thường): T<n>.md theo số task, rồi tên khác theo ordinal — giống bản sh.
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return , @() }
+    $keyed = foreach ($f in (Get-ChildItem -LiteralPath $Dir -File)) {
+        $n = $f.Name
+        if ($n.Length -lt 4 -or -not (ConvertTo-AsciiLower $n).EndsWith('.md')) { continue }
+        $m = [regex]::Match($n, '^[Tt]([0-9]+)\.[Mm][Dd]$')
+        if ($m.Success) { ('0 {0:D12}' -f [long]$m.Groups[1].Value) + "`t$n" } else { "1 $n`t$n" }
+    }
+    $out = New-Object System.Collections.ArrayList
+    foreach ($k in (Sort-Ordinal @($keyed))) { if ($k) { [void]$out.Add($k.Substring($k.IndexOf("`t") + 1)) } }
+    , $out.ToArray()
+}
+
 function Invoke-MergeChangelog([string]$Feature) {
-    # Gộp changelog/<task>.md (mỗi agent ghi file riêng khi chạy song song) vào changelog.md.
-    $dir = Join-Path $Feature 'changelog'; $out = Join-Path $Feature 'changelog.md'; $n = 0; $m = 0
-    $names = if (Test-Path -LiteralPath $dir -PathType Container) { Sort-Ordinal @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File | ForEach-Object { $_.Name }) } else { @() }
+    # Gộp changelog/<task>.md (mỗi agent ghi file riêng khi chạy song song) vào changelog.md: chèn ngay sau dòng cuối của
+    # bảng changelog (header có cột Task, Thao tác, Đường dẫn); không có bảng → tạo header ở cuối file rồi chèn.
+    # Giữ kiểu xuống dòng của file (CRLF nếu file đang dùng CRLF).
+    if (-not (Test-Path -LiteralPath $Feature -PathType Container)) { Add-Err (Leaf $Feature) 0 'không tồn tại'; Finish }
+    $dir = Join-Path $Feature 'changelog'; $out = Join-Path $Feature 'changelog.md'
+    $names = Get-FragmentNames $dir
     if (-not $names.Count) {
         if (Test-Path -LiteralPath $dir -PathType Container) { try { Remove-Item -LiteralPath $dir -ErrorAction Stop } catch {} }
         Finish 'PASS — không có changelog/<task>.md để gộp'
     }
     if (-not (Test-Path -LiteralPath $out -PathType Leaf)) {
         $title = Leaf ((Resolve-Path -LiteralPath $Feature).Path.TrimEnd('\', '/'))
-        Write-Text $out "# $title — Changelog`n`n| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |`n|---|---|---|---|---|---|---|`n"
-    } else {
-        $cur = [IO.File]::ReadAllText($out, $Utf8)
-        if ($cur.Length -and -not $cur.EndsWith("`n")) { [IO.File]::AppendAllText($out, "`n", $Utf8) }
+        Write-Text $out "# $title — Changelog`n"
     }
+    $rows = New-Object System.Collections.ArrayList; $m = 0
     foreach ($name in $names) {
-        $p = Join-Path $dir $name
-        $rows = @([IO.File]::ReadAllLines($p, $Utf8) | ForEach-Object { $_.TrimEnd("`r") } | Where-Object {
-            $_ -match '^[ \t]*\|' -and $_ -notmatch '^[ \t]*\|[-:| \t]+\|[ \t]*$' -and -not ($_.Contains('Thao tác') -and $_.Contains('Đường dẫn'))
-        })
-        if ($rows.Count) { [IO.File]::AppendAllText($out, (($rows -join "`n") + "`n"), $Utf8) }
-        $n += $rows.Count; Remove-Item -LiteralPath $p -Force; $m++
+        foreach ($l in [IO.File]::ReadAllLines((Join-Path $dir $name), $Utf8)) {
+            if ($l -match '^[ \t]*\|' -and $l -notmatch '^[ \t]*\|[-:| \t]+\|[ \t]*$' -and -not ($l.Contains('Thao tác') -and $l.Contains('Đường dẫn'))) { [void]$rows.Add($l) }
+        }
+        $m++
     }
+    $eol = if ([IO.File]::ReadAllText($out, $Utf8).Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lines = [IO.File]::ReadAllLines($out, $Utf8); $no = $lines.Count
+    $fm = Get-FenceMask $lines; $h = -1
+    for ($i = 0; $i -lt $no - 1 -and $h -lt 0; $i++) {
+        if ($fm[$i]) { continue }
+        $c = Get-Cells $lines[$i]
+        if ($null -eq $c -or (Test-Separator $c)) { continue }
+        $ht = $false; $ho = $false; $hp = $false
+        foreach ($x in $c) {
+            if ($x.StartsWith('Task', [StringComparison]::Ordinal)) { $ht = $true }
+            if ($x.StartsWith('Thao tác', [StringComparison]::Ordinal)) { $ho = $true }
+            if ($x.StartsWith('Đường dẫn', [StringComparison]::Ordinal)) { $hp = $true }
+        }
+        if ($ht -and $ho -and $hp -and -not $fm[$i + 1] -and (Test-Separator (Get-Cells $lines[$i + 1]))) { $h = $i }
+    }
+    if ($h -ge 0) { $e = $h + 1; while ($e + 1 -lt $no -and -not $fm[$e + 1] -and $null -ne (Get-Cells $lines[$e + 1])) { $e++ } }
+    else { $e = $no - 1 }
+    $sb = New-Object System.Text.StringBuilder
+    for ($i = 0; $i -le $e; $i++) { [void]$sb.Append($lines[$i]).Append($eol) }
+    if ($h -lt 0) {
+        if ($no -and (Trim-Ws $lines[$no - 1])) { [void]$sb.Append($eol) }
+        [void]$sb.Append("| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |$eol|---|---|---|---|---|---|---|$eol")
+    }
+    foreach ($r in $rows) { [void]$sb.Append($r).Append($eol) }
+    for ($i = $e + 1; $i -lt $no; $i++) { [void]$sb.Append($lines[$i]).Append($eol) }
+    Write-Text $out $sb.ToString()
+    foreach ($name in $names) { Remove-Item -LiteralPath (Join-Path $dir $name) -Force }
     try { Remove-Item -LiteralPath $dir -ErrorAction Stop } catch {}
-    Finish "PASS — đã gộp $n dòng từ $m file changelog/<task>.md vào changelog.md"
+    Finish "PASS — đã gộp $($rows.Count) dòng từ $m file changelog/<task>.md vào changelog.md"
 }
 
 function Test-Fragments([string]$Feature) {
-    # verify done: không còn changelog/<task>.md chưa gộp.
-    $dir = Join-Path $Feature 'changelog'
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
-    foreach ($name in (Sort-Ordinal @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File | ForEach-Object { $_.Name }))) {
+    # verify done: không còn changelog/<task>.md (*.md, không phân biệt hoa/thường) chưa gộp.
+    foreach ($name in (Get-FragmentNames (Join-Path $Feature 'changelog'))) {
         if ($name) { Add-Err "changelog/$name" 0 'chưa gộp vào changelog.md — chạy pipeline-check merge-changelog' }
     }
 }
@@ -1864,7 +2285,17 @@ for ($i = 1; $i -lt $args.Count; $i++) {
 
 switch ($cmd) {
     'verify' {
-        if (-not $target -or @('plan', 'done') -notcontains $opts['stage']) { Write-Output 'Dùng: verify <feature-dir> --stage plan|done'; exit 2 }
+        if (-not $target -or @('plan', 'done', 'report') -notcontains $opts['stage']) { Write-Output 'Dùng: verify <feature-dir> --stage plan|done|report'; exit 2 }
+        $script:Stage = $opts['stage']
+        # Loại việc quyết định cổng: loại B (báo cáo) chỉ có --stage report; loại có triển khai chỉ có plan|done.
+        $pipe0 = Get-PipeOf $target
+        if ($ReportPipelines -ccontains $pipe0) {
+            if ($script:Stage -ne 'report') { Add-Err 'analysis.md' 0 "Pipeline '$pipe0' là việc loại báo cáo (không acceptance/freeze) — dùng verify <feature> --stage report"; Finish }
+        }
+        elseif ($script:Stage -eq 'report' -and $WorkPipelines -ccontains $pipe0) {
+            Add-Err 'analysis.md' 0 "Pipeline '$pipe0' có triển khai (acceptance, task) — dùng verify <feature> --stage plan|done"; Finish
+        }
+        if ($script:Stage -eq 'report') { Test-Report $target $pipe0; Finish }
         Test-Analysis (Join-Path $target 'analysis.md')
         Test-Acceptance (Join-Path $target 'acceptance.md') $opts['stage']
         Test-Tasks (Join-Path $target 'tasks.md') $opts['stage']
@@ -1872,6 +2303,7 @@ switch ($cmd) {
         Test-ArchTasks
         if ($opts['stage'] -eq 'done') { Test-Changelog $target }
         Test-Gates $target $opts['stage']
+        if ($opts['stage'] -eq 'done' -and @('Migration', 'Hạ tầng', 'Sửa dữ liệu') -ccontains $pipe0) { Test-ProdRuns $target $pipe0 }
         if ($opts['stage'] -eq 'done') { Test-Fragments $target; Test-GaugeReport $target; Test-Freeze $target; Set-Done $target (-not $Errors.Count) }
         Finish
     }

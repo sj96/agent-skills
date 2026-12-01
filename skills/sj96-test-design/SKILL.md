@@ -116,7 +116,7 @@ Không chắc giữa hai mức → chọn mức **nặng hơn**; không có căn
 Severity của **test scenario** (`s1–s3`, chữ thường) khác mức **vi phạm** S1–S4 (chữ hoa, `sj96-project-init/standards/severity.md`) — đừng lẫn.
 
 ### 7. Đánh dấu tự động hoá
-Tiêu chí tự động hoá: ổn định, lặp lại, `s1`/`s2` hoặc area `a1`/`a2`, có locator/API rõ. Scenario đạt → `gauge \`specs/<nhóm>/<slug>/<nội dung>.spec\`` (thư mục tính năng = slug `docs/features/<slug>` = tag tính năng của spec) và **viết scenario Gauge ngay** (skill `sj96-gauge-automation`; lớp API/web/thiết bị: `sj96-api-testing` / `sj96-web-automation` / `sj96-mobile-automation`). Không đạt (thăm dò, cần đánh giá bằng mắt, chạy 1 lần) → `không`, viết đủ bước. Quy tắc tính toán/validation thuần → ưu tiên **unit test** (skill `sj96-unit-testing`), không cần E2E.
+Tiêu chí tự động hoá: ổn định, lặp lại, `s1`/`s2` hoặc area `a1`/`a2`, có locator/API rõ. Scenario đạt → `gauge \`specs/<nhóm>/<tính năng>/<nội dung>.spec\`` (`<tính năng>` = field `Tính năng:` ở `analysis.md` mục 2 = tag tính năng của spec; Feature thì trùng slug hồ sơ, `bug-*`/`auto-*`/`refactor-*` thì không) và **viết scenario Gauge ngay** (skill `sj96-gauge-automation`; lớp API/web/thiết bị: `sj96-api-testing` / `sj96-web-automation` / `sj96-mobile-automation`). Không đạt (thăm dò, cần đánh giá bằng mắt, chạy 1 lần) → `không`, viết đủ bước. Quy tắc tính toán/validation thuần → ưu tiên **unit test** (skill `sj96-unit-testing`), không cần E2E.
 
 ### 8. Kiểm
 `pipeline-check verify-tests <file> --analysis <analysis.md>` PASS. Phần máy không kiểm được (expected có thật sự kiểm chứng được, scenario có thừa/thiếu so với bảng kỹ thuật) → tự soát theo quy tắc mục 5, ghi mức độ cho phát hiện (S1–S4).

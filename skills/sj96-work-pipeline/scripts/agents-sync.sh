@@ -7,6 +7,8 @@
 #   Mục "## Phạm vi" cuối thân mỗi agent (giữa <!-- scope:begin --> và <!-- scope:end -->) sinh từ
 #   skills/sj96-work-pipeline/scope.conf và ghi lại vào chính file nguồn; frontmatter phải có hook guard-scope.
 # Model theo tầng lấy từ agents/models.conf. File sinh ra có dòng "Sinh bởi agents-sync" — không sửa tay.
+# description của bản sinh luôn ghi trong nháy kép (escape \ và ") — YAML (cursor/opencode/copilot) lẫn TOML (codex).
+# Mọi dữ liệu in bằng printf '%s\n': dash (/bin/sh của Ubuntu) diễn giải dấu \ trong builtin in chuỗi kiểu cũ.
 #   sh agents-sync.sh [--root <repo>]            # sinh/cập nhật, xoá file sinh ra mà nguồn đã mất
 #   sh agents-sync.sh [--root <repo>] --check    # chỉ so, exit 1 nếu lệch (dùng trong conformance/CI)
 set -u
@@ -16,7 +18,7 @@ while [ $# -gt 0 ]; do
     case $1 in
         --root) root=${2:-}; shift ;;
         --check) check=1 ;;
-        *) echo "Tham số không hợp lệ: $1" >&2; exit 2 ;;
+        *) printf '%s\n' "Tham số không hợp lệ: $1" >&2; exit 2 ;;
     esac
     shift
 done
@@ -31,7 +33,7 @@ T=$(mktemp -d 2>/dev/null || mktemp -d -t agents)
 trap 'rm -rf "$T"' EXIT
 errors=0; diffs=0
 
-err() { echo "ERROR $*"; errors=$((errors + 1)); }
+err() { printf '%s\n' "ERROR $*"; errors=$((errors + 1)); }
 
 confval() {  # $1 = key → giá trị (rỗng nếu không có)
     [ -f "$conf" ] || return 0
@@ -43,10 +45,14 @@ confval() {  # $1 = key → giá trị (rỗng nếu không có)
           v = substr($0, i + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit }'
 }
 
-fm() {  # $1 = file (đã bỏ \r), $2 = key → giá trị dòng `key: value` trong frontmatter
+fm() {  # $1 = file (đã bỏ \r), $2 = key → giá trị dòng `key: value` trong frontmatter. Dòng nối thụt lề ngay sau (plain
+    # scalar nhiều dòng của YAML) gộp vào bằng một khoảng trắng như YAML; dòng trống giữa chừng bỏ qua.
     awk -v k="$2" 'NR == 1 { if ($0 != "---") exit; next }
         $0 == "---" { exit }
-        index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); print v; exit }' "$1"
+        on && /^[ \t]*$/ { next }
+        on { if ($0 !~ /^[ \t]/) exit; s = $0; sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); v = v (v == "" ? "" : " ") s; next }
+        index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); on = 1 }
+        END { if (on) print v }' "$1"
 }
 
 skills() {  # $1 = file → danh sách skill, mỗi dòng một tên
@@ -109,7 +115,7 @@ function lst(s, kind,   n, x, i, z, item, out) {
 scope="$root/skills/sj96-work-pipeline/scope.conf"
 
 mkdir -p "$T/out/$CURREL" "$T/out/$CDXREL" "$T/out/$OCREL" "$T/out/$CPREL" "$T/out/$SRCREL"
-[ -d "$src" ] || { echo "Không có $src"; echo "RESULT: FAIL"; exit 1; }
+[ -d "$src" ] || { printf '%s\n' "Không có $src" "RESULT: FAIL"; exit 1; }
 [ -f "$scope" ] || err "skills/sj96-work-pipeline/scope.conf: không có — cần bảng phạm vi của agent"
 
 for f in "$src"/*.md; do
@@ -120,7 +126,10 @@ for f in "$src"/*.md; do
     name=$(fm "$T/src.md" name); desc=$(fm "$T/src.md" description); model=$(fm "$T/src.md" model)
     if [ -z "$name" ] || [ -z "$desc" ]; then err "$rel: thiếu name hoặc description trong frontmatter"; continue; fi
     [ "$name" = "$base" ] || err "$rel: name '$name' phải trùng tên file '$base'"
-    case $desc in *': '*|*' #'*|[\"\'\[\{\>\|\*\&\!\%\@\`-]*) err "$rel: description phải là một dòng YAML thường (không có ': ', ' #', không mở đầu bằng ký tự đặc biệt)" ;; esac
+    # Nguồn (Claude Code đọc YAML): description phải là plain scalar hợp lệ — không ': ', ' #', ':' ở cuối, không mở đầu
+    # bằng ký tự chỉ thị của YAML (- ? : , [ ] { } # & * ! | > ' " % @ `).
+    printf '%s\n' "$desc" | awk 'index($0, ": ") || index($0, " #") || /:$/ || index("-?:,[]{}#&*!|>'"'"'\"%@`", substr($0, 1, 1)) { exit 1 }' ||
+        err "$rel: description phải là một dòng YAML thường (không có ': ', ' #', ':' ở cuối, không mở đầu bằng ký tự đặc biệt)"
     case $model in
         opus) tier=strong ;;
         sonnet|haiku) tier=fast ;;
@@ -146,70 +155,57 @@ for f in "$src"/*.md; do
     body "$T/src.md" | awk '/^<!-- scope:begin/ { s = 1 } !s { l[++n] = $0 } /^<!-- scope:end -->/ { s = 0 }
         END { while (n > 0 && l[n] ~ /^[ \t]*$/) n--; for (i = 1; i <= n; i++) print l[i] }' > "$T/body"
     [ -s "$T/body" ] || err "$rel: thân file rỗng (Cursor bỏ qua agent không có thân)"
-    if [ -s "$T/block" ]; then echo >> "$T/body"; cat "$T/block" >> "$T/body"; fi
-    { awk 'NR == 1 { print; next } { print } $0 == "---" { exit }' "$T/src.md"; echo; cat "$T/body"; } > "$T/out/$SRCREL/$base.md"
+    if [ -s "$T/block" ]; then printf '\n' >> "$T/body"; cat "$T/block" >> "$T/body"; fi
+    { awk 'NR == 1 { print; next } { print } $0 == "---" { exit }' "$T/src.md"; printf '\n'; cat "$T/body"; } > "$T/out/$SRCREL/$base.md"
     grep -q "'''" "$T/body" && err "$rel: thân file không được chứa ''' (phá chuỗi TOML)"
     note=""
     [ -n "$list" ] && note="> Trước khi làm, đọc skill: $list (\`<thư mục skill đã cài>/<tên>/SKILL.md\`)."
     head="$MARK/$base.md — không sửa tay; sửa file nguồn rồi chạy lại agents-sync."
+    # Chuỗi nháy kép: YAML double-quoted và TOML basic string cùng escape \ và " (description một dòng, không ký tự điều khiển).
+    qdesc=$(printf '%s' "$desc" | sed 's/\\/\\\\/g; s/"/\\"/g')
 
     cm=$(confval "cursor.$tier")
     {
-        echo "---"
-        echo "$head"
-        echo "name: $name"
-        echo "description: $desc"
-        [ -n "$cm" ] && echo "model: $cm"
-        echo "---"
-        echo
-        [ -n "$note" ] && { echo "$note"; echo; }
+        printf '%s\n' "---" "$head" "name: $name" "description: \"$qdesc\""
+        [ -n "$cm" ] && printf '%s\n' "model: $cm"
+        printf '%s\n\n' "---"
+        [ -n "$note" ] && printf '%s\n\n' "$note"
         cat "$T/body"
     } > "$T/out/$CURREL/$base.md"
 
     xm=$(confval "codex.$tier.model"); xe=$(confval "codex.$tier.effort")
-    tdesc=$(printf '%s' "$desc" | sed 's/\\/\\\\/g; s/"/\\"/g')
     {
-        echo "$head"
-        echo "name = \"$name\""
-        echo "description = \"$tdesc\""
-        [ -n "$xm" ] && echo "model = \"$xm\""
-        [ -n "$xe" ] && echo "model_reasoning_effort = \"$xe\""
-        echo "developer_instructions = '''"
-        [ -n "$note" ] && { echo "$note"; echo; }
+        printf '%s\n' "$head" "name = \"$name\"" "description = \"$qdesc\""
+        [ -n "$xm" ] && printf '%s\n' "model = \"$xm\""
+        [ -n "$xe" ] && printf '%s\n' "model_reasoning_effort = \"$xe\""
+        printf '%s\n' "developer_instructions = '''"
+        [ -n "$note" ] && printf '%s\n\n' "$note"
         cat "$T/body"
-        echo "'''"
+        printf '%s\n' "'''"
     } > "$T/out/$CDXREL/$base.toml"
 
     # OpenCode: ~/.config/opencode/agents/<tên>.md, mode subagent (tên agent = tên file).
     om=$(confval "opencode.$tier")
     {
-        echo "---"
-        echo "$head"
-        echo "description: $desc"
-        echo "mode: subagent"
-        [ -n "$om" ] && echo "model: $om"
-        echo "---"
-        echo
-        [ -n "$note" ] && { echo "$note"; echo; }
+        printf '%s\n' "---" "$head" "description: \"$qdesc\"" "mode: subagent"
+        [ -n "$om" ] && printf '%s\n' "model: $om"
+        printf '%s\n\n' "---"
+        [ -n "$note" ] && printf '%s\n\n' "$note"
         cat "$T/body"
     } > "$T/out/$OCREL/$base.md"
 
     # GitHub Copilot (CLI, IDE): ~/.copilot/agents/<tên>.agent.md.
     pm=$(confval "copilot.$tier")
     {
-        echo "---"
-        echo "$head"
-        echo "name: $name"
-        echo "description: $desc"
-        [ -n "$pm" ] && echo "model: $pm"
-        echo "---"
-        echo
-        [ -n "$note" ] && { echo "$note"; echo; }
+        printf '%s\n' "---" "$head" "name: $name" "description: \"$qdesc\""
+        [ -n "$pm" ] && printf '%s\n' "model: $pm"
+        printf '%s\n\n' "---"
+        [ -n "$note" ] && printf '%s\n\n' "$note"
         cat "$T/body"
     } > "$T/out/$CPREL/$base.agent.md"
 done
 
-if [ "$errors" -gt 0 ]; then echo "RESULT: FAIL ($errors lỗi, chưa ghi gì)"; exit 1; fi
+if [ "$errors" -gt 0 ]; then printf '%s\n' "RESULT: FAIL ($errors lỗi, chưa ghi gì)"; exit 1; fi
 
 # So/ghi từng file sinh ra; file sinh ra trước đây mà nguồn đã mất → xoá (chỉ file có dòng đánh dấu).
 for dir in "$SRCREL" "$CURREL" "$CDXREL" "$OCREL" "$CPREL"; do
@@ -218,8 +214,8 @@ for dir in "$SRCREL" "$CURREL" "$CDXREL" "$OCREL" "$CPREL"; do
         rel="$dir/$(basename "$g")"; dst="$root/$rel"
         if [ -f "$dst" ] && cmp -s "$g" "$dst"; then continue; fi
         diffs=$((diffs + 1))
-        if [ "$check" = 1 ]; then echo "STALE $rel"
-        else mkdir -p "$root/$dir"; cp "$g" "$dst"; echo "WRITE $rel"; fi
+        if [ "$check" = 1 ]; then printf '%s\n' "STALE $rel"
+        else mkdir -p "$root/$dir"; cp "$g" "$dst"; printf '%s\n' "WRITE $rel"; fi
     done
     for d in "$root/$dir"/*; do
         [ -f "$d" ] || continue
@@ -227,9 +223,9 @@ for dir in "$SRCREL" "$CURREL" "$CDXREL" "$OCREL" "$CPREL"; do
         [ -f "$T/out/$rel" ] && continue
         grep -qF "$MARKP" "$d" || continue
         diffs=$((diffs + 1))
-        if [ "$check" = 1 ]; then echo "ORPHAN $rel"; else rm "$d"; echo "REMOVE $rel"; fi
+        if [ "$check" = 1 ]; then printf '%s\n' "ORPHAN $rel"; else rm "$d"; printf '%s\n' "REMOVE $rel"; fi
     done
 done
 
-if [ "$check" = 1 ] && [ "$diffs" -gt 0 ]; then echo "RESULT: FAIL ($diffs file lệch — chạy agents-sync)"; exit 1; fi
-echo "RESULT: PASS ($diffs file thay đổi)"
+if [ "$check" = 1 ] && [ "$diffs" -gt 0 ]; then printf '%s\n' "RESULT: FAIL ($diffs file lệch — chạy agents-sync)"; exit 1; fi
+printf '%s\n' "RESULT: PASS ($diffs file thay đổi)"

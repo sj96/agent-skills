@@ -19,7 +19,7 @@ else
     if [ -n "${KEEP:-}" ]; then echo "fixture: $T"; else trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT; fi
 fi
 FAILS=0
-SECTIONS="main plan1 plan2 lintp par tests gauge gguard guard agents install update"
+SECTIONS="main plan1 plan2 lintp par tests gauge frz gguard guard gpaths agents install update pipes"
 SECTION=main
 section() {  # $1 = tên section, $2 = hàm dựng trạng thái đầu section (tuỳ chọn, chỉ worker của section đó chạy)
     SECTION=$1; [ -n "${2:-}" ] && [ "${CONF_SECTION:-}" = "$1" ] && "$2"; return 0
@@ -144,6 +144,120 @@ check_meta() {  # kiểm không cần fixture — chạy nền song song với w
     else echo "✓ version ($V)"; fi
 }
 
+check_process() {  # kiểm tĩnh tài liệu quy trình (không fixture) — mỗi kiểm chặn một mâu thuẫn đã gặp tái diễn, in ✓/✗
+    W=$(cd "$HERE/.." && pwd); SK=$(cd "$W/.." && pwd); AG="$SK/sj96-workflow-setup/agents"; O="$W/orchestration.md"; SC="$W/scope.conf"
+    prow() { grep -F "| $2 |" "$1" | head -n 1; }                 # dòng bảng có ô đầu = $2
+    pcell() { printf '%s' "$1" | awk -F'|' -v n="$2" '{ print $(n + 1) }'; }   # ô thứ $2 của dòng bảng
+    phas() { case $1 in *"$2"*) return 0 ;; esac; return 1; }
+    pbefore() { case $1 in *"$2"*"$3"*) return 0 ;; esac; return 1; }        # $2 xuất hiện trước $3 trong $1
+    pwrites() { grep -E "^agent\.$1\.write *=" "$SC" | sed 's/.*=//' | tr ',' '\n' | tr -d ' \r' | grep -qx "$2"; }
+    prep() { if [ -n "$2" ]; then echo "✗ process-$1:$2"; else echo "✓ process-$1"; fi; }
+
+    # 1 (S2) Dọn dẹp phải đi qua cổng như mọi pipeline có acceptance: analyst + test-designer + reviewer-plan + freeze;
+    #   housekeeping SKILL.md cùng thứ tự; bảng chọn pipeline có 2 checkpoint.
+    b=""; r=$(prow "$O" "Dọn dẹp")
+    for x in '`analyst`' '`test-designer`' '`tech-lead`' 'reviewer-plan' 'verify --stage plan' 'freeze' '`verifier`'; do phas "$r" "$x" || b="$b orchestration thiếu $x;"; done
+    for x in 'analyst' 'test-designer' 'reviewer-plan' 'freeze'; do grep -qF "$x" "$SK/sj96-housekeeping/SKILL.md" || b="$b housekeeping thiếu $x;"; done
+    r=$(prow "$W/SKILL.md" "**Dọn dẹp**"); [ "$(pcell "$r" 4 | grep -o 'checkpoint\|sau ' | wc -l)" -ge 2 ] || b="$b SKILL.md Dọn dẹp cần 2 checkpoint;"
+    prep cleanup-gates "$b"
+
+    # 2 (S2) test-designer viết acceptance SAU khi analyst có bảng ảnh hưởng + mức ảnh hưởng (bước 3) — không song song
+    #   với solution-architect ngay sau checkpoint 1 (phụ thuộc ngược). Ô Kiến trúc/acceptance: analyst đứng trước test-designer.
+    b=""
+    for p in Feature "Sửa lỗi" Refactor; do c=$(pcell "$(prow "$O" "$p")" 3); pbefore "$c" '`analyst`' '`test-designer`' || b="$b $p: test-designer trước analyst;"; done
+    grep -E '^checkpoint 1' "$O" | grep -qF 'test-designer' && b="$b sơ đồ: test-designer rẽ nhánh ngay sau checkpoint 1;"
+    prep acceptance-order "$b"
+
+    # 3 (S3) phản hồi ở checkpoint 2 đổi file kế hoạch → reviewer-plan cũ → freeze FAIL: phải có vòng soát lại;
+    #   rủi ro S2 xin user chấp nhận TRƯỚC reviewer-plan.
+    b=""
+    grep 'phản hồi' "$O" | grep -qF 'reviewer-plan' || b="$b thiếu vòng phản hồi checkpoint → reviewer-plan;"
+    grep -F 'Chỉ quay về user' "$O" | grep -qF 'S2' || b="$b lý do quay về user thiếu chấp nhận rủi ro S2;"
+    prep checkpoint-review "$b"
+
+    # 4 (S3) verifier chạy verify --stage done trước reviewer-done → luôn FAIL nếu không nói rõ lỗi nào được phép còn;
+    #   verifier bị cấm `pipeline-check fix` nên description không được bảo "chạy fix".
+    b=""
+    grep -qF 'reviewer-done' "$AG/verifier.md" || b="$b verifier.md không nói lỗi reviewer-done được phép còn;"
+    grep -E '^description:' "$AG/verifier.md" | grep -qE 'fix/|chạy fix' && b="$b description verifier bảo chạy fix;"
+    prep verifier-done "$b"
+
+    # 5 (S3) spike: mỗi agent một file trong docs/spikes/<ngày>-<slug>/, có quyền ghi; không code thử trên branch (hook cấm checkout).
+    b=""
+    pwrites technical-consultant spike || b="$b technical-consultant không ghi được spike;"
+    pwrites solution-architect spike || b="$b solution-architect không ghi được spike;"
+    grep -qF 'docs/spikes/<yyyymmdd>-<slug>/' "$W/pipelines/spike.md" || b="$b spike.md thiếu thư mục mỗi agent một file;"
+    grep -qi 'branch riêng' "$W/pipelines/spike.md" && b="$b spike.md còn code thử trên branch riêng;"
+    grep -qF 'docs/spikes/' "$AG/technical-consultant.md" || b="$b technical-consultant.md chưa trỏ docs/spikes/;"
+    prep spike "$b"
+
+    # 6 (S3) file kế hoạch (analysis, acceptance, spec bước 4, ADR bước 3, reviews) không ghi changelog của feature
+    #   (agent không có quyền, script đòi Task); pipeline Thiết kế test ghi CHANGELOG.md project.
+    b=""
+    for f in "$SK/../AGENTS.md" "$W/templates/changelog.md" "$W/steps/6-8-trien-khai-release.md"; do grep -qiF 'file kế hoạch' "$f" || b="$b ${f##*/} thiếu ngoại lệ file kế hoạch;"; done
+    grep -qF 'CHANGELOG.md' "$W/pipelines/test-design.md" && grep -F 'CHANGELOG.md' "$W/pipelines/test-design.md" | grep -qF 'điều phối viên' || b="$b test-design.md: ai ghi CHANGELOG.md;"
+    prep changelog-plan-files "$b"
+
+    # 7 (S3) docs/debt.md một chủ (điều phối viên): không agent nào có quyền ghi debt, không agent nào được bảo ghi debt
+    #   trực tiếp; bảng "mỗi file một chủ" có dòng docs/debt.md.
+    b=""
+    grep -E '^agent\.[^.]+\.write *=' "$SC" | grep -qE '(=|,) *debt *(,|$)' && b="$b scope.conf còn agent ghi debt;"
+    for f in "$AG"/*.md "$W"/steps/*.md "$W"/pipelines/*.md "$SK/../AGENTS.md" "$SK"/sj96-housekeeping/SKILL.md "$SK"/sj96-mobile-automation/SKILL.md "$SK"/sj96-web-automation/SKILL.md; do
+        grep -F 'docs/debt.md' "$f" | grep -F 'ghi' | grep -qvF 'điều phối viên' && b="$b ${f##*/skills/} bảo agent ghi docs/debt.md;"
+    done
+    grep -qE '^\| `docs/debt\.md` \|' "$O" || b="$b orchestration thiếu chủ docs/debt.md;"
+    prep debt-owner "$b"
+
+    # 8 (S3) tasks.md sau freeze chỉ điều phối viên (+ verifier lượt cuối) ghi: analyst rà ngược trả đề xuất,
+    #   housekeeper không có quyền plan, agent triển khai không tự ghi tasks.md "Phát sinh".
+    b=""
+    pwrites housekeeper plan && b="$b housekeeper có quyền plan;"
+    grep -qiF 'sau `freeze`' "$AG/analyst.md" || b="$b analyst.md chưa nói sau freeze chỉ trả đề xuất;"
+    grep -qE 'ghi vào tasks\.md|thêm dòng vào bảng' "$W/steps/6-8-trien-khai-release.md" && b="$b steps 6 bảo agent tự ghi tasks.md/analysis;"
+    prep tasks-owner "$b"
+
+    # 9 (S3) Tài liệu: script bắt reviewer-plan — tài liệu phải nói; ADR + solution-architect chỉ khuyến nghị.
+    b=""
+    grep -qF 'reviewer-plan' "$W/pipelines/docs.md" || b="$b docs.md thiếu reviewer-plan;"
+    phas "$(prow "$O" "Tài liệu")" 'reviewer-plan' || b="$b orchestration hàng Tài liệu thiếu reviewer-plan;"
+    prep docs-gates "$b"
+
+    # 10 (S3) Thiết kế test: luôn có hồ sơ docs/features/test-<slug>/ (chỗ ghi reviews/); chia ∥ mỗi module một file + dải TS-id.
+    b=""
+    grep -qF 'docs/features/test-<slug>/' "$W/pipelines/test-design.md" || b="$b test-design.md thiếu hồ sơ test-<slug>;"
+    phas "$(prow "$O" "Thiết kế test")" 'dải TS' || b="$b orchestration Thiết kế test thiếu dải TS-id khi chia ∥;"
+    prep test-design-files "$b"
+
+    # 11 (S3) thư mục/tag spec theo <tính năng> (field Tính năng:), không theo slug hồ sơ (sai với bug-*/auto-*/refactor-*).
+    b=$(grep -rlF --include='*.md' --include='*.toml' 'specs/<nhóm>/<slug>' "$SK" "$SK/../AGENTS.md" 2>/dev/null | sed 's|.*/skills/||' | tr '\n' ' ')
+    grep -rqE --include='*.md' --include='*.toml' 'tag slug|thư mục tính năng = slug' "$SK" && b="$b tag/thư mục spec = slug;"
+    prep spec-feature-dir "${b:+ $b}"
+
+    # 12 (S3) Sửa lỗi: test tái hiện viết SAU khi analyst có luồng lỗi, gắn T1 (changelog cần T-id).
+    b=""; c=$(pcell "$(prow "$O" "Sửa lỗi")" 2)
+    phas "$c" '∥ `implementer`' && b="$b implementer chạy song song analyst;"
+    grep -qF 'T1' "$W/pipelines/bugfix.md" || b="$b bugfix.md chưa gắn test tái hiện vào T1;"
+    prep bugfix-repro "$b"
+
+    # 13 (S3) Automation bước 8 (scenario nguồn trỏ sang spec) phải có người làm: test-designer.
+    b=""
+    grep -E '^\| 8 \|' "$W/pipelines/automation.md" | grep -qF 'test-designer' || b="$b automation.md bước 8 chưa giao test-designer;"
+    phas "$(prow "$O" "Automation")" 'test-designer' || b="$b orchestration Automation thiếu test-designer;"
+    prep automation-source "$b"
+
+    # 15 (S4) chú thích/lệnh nhất quán: solution-architect của Sửa lỗi chỉ khi mức Cao (không theo Công nghệ mới);
+    #   lệnh của điều phối viên giống nhau ở SKILL.md và orchestration; quét Dọn dẹp ∥ mỗi nhóm một file report.
+    b=""
+    phas "$(prow "$O" "Sửa lỗi")" 'solution-architect`²' && b="$b Sửa lỗi dùng ² cho solution-architect;"
+    for x in freeze restart cleanup merge-changelog; do
+        grep -F 'Session chính' "$O" | grep -qF "$x" || b="$b orchestration thiếu lệnh $x;"
+        grep -F 'Session chính' "$W/SKILL.md" | grep -qF "$x" || b="$b SKILL.md thiếu lệnh $x;"
+    done
+    grep -qF 'report-<nhóm>' "$AG/housekeeper.md" || b="$b housekeeper.md thiếu report-<nhóm>;"
+    grep -qF 'report-<nhóm>' "$SK/sj96-housekeeping/SKILL.md" || b="$b housekeeping thiếu report-<nhóm>;"
+    prep consistency "$b"
+}
+
 check_unc() {  # $1 = thư mục script. Lỗi đã gặp: dò ngược tới "/" rồi ghép "//docs/pipeline.conf" — Git Bash coi là
     # đường dẫn mạng UNC, mỗi lần gọi chờ 3–5 s. Kiểm bằng trace (tất định, không đo thời gian): không lệnh nào test "//docs".
     tr=$( { cd / && sh -x "$1/pipeline-check.sh" lint; } 2>&1
@@ -155,52 +269,157 @@ check_unc() {  # $1 = thư mục script. Lỗi đã gặp: dò ngược tới "/
     esac
 }
 
-check_setup() {  # setup của sj96-workflow-setup trên HOME giả — chạy bản của nền tảng đang dùng (setup.sh từ chối Git Bash,
-    # setup.ps1 chỉ có trên Windows) nên không so sh ↔ ps; cùng kịch bản, cùng kỳ vọng. Lỗi đã gặp: link agent cũ/hỏng
-    # không nhận ra, hook cài cho công cụ không có hook, thông báo target thiếu opencode/copilot.
-    h="$T/setup-home"; mkdir -p "$h/.claude/agents" "$h/.config/opencode/agents"
+host_impls() {  # $1 = tên thư mục riêng → HIMPLS = bản chạy được trên máy này cho check_setup/check_install, FAKEBIN
+    # setup.sh/install.sh từ chối Git Bash (`ln -s` mặc định tạo bản copy) — để kiểm logic bản sh trên Windows: giả uname
+    # (Linux) trên PATH + bật symlink thật (MSYS=winsymlinks:nativestrict), chỉ khi máy cho tạo symlink. Không đụng HOME thật.
+    HIMPLS=""; FAKEBIN=""
+    case $(uname -s) in
+        MINGW*|MSYS*|CYGWIN*)
+            [ -n "$PS" ] && HIMPLS="ps"
+            fb="$T/fakebin-$1"; mkdir -p "$fb" "$T/lnk-$1/d"
+            printf '#!/bin/sh\necho Linux\n' > "$fb/uname"; chmod +x "$fb/uname"
+            if MSYS=winsymlinks:nativestrict ln -s "$T/lnk-$1/d" "$T/lnk-$1/l" 2>/dev/null && [ -L "$T/lnk-$1/l" ]; then
+                HIMPLS="$HIMPLS sh"; FAKEBIN="$fb:"
+            fi ;;
+        *) HIMPLS="sh" ;;
+    esac
+}
+hrun() {  # $1 = impl, $2 = script không đuôi (.sh/.ps1), $3 = HOME giả, còn lại = tham số → output (bỏ \r) + "exit=<mã>"
+    _i=$1; _s=$2; _h=$3; shift 3
+    if [ "$_i" = ps ]; then _o=$(GUARD_HOME=$(winpath "$_h") "$PS" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$_s.ps1")" "$@" 2>&1)
+    else _o=$(PATH="$FAKEBIN$PATH" MSYS=winsymlinks:nativestrict GUARD_HOME=$_h sh "$_s.sh" "$@" 2>&1); fi
+    _c=$?; printf '%s\nexit=%s\n' "$_o" "$_c" | tr -d '\r'
+}
+hmklink() {  # $1 = impl, $2 = link, $3 = đích (thư mục) — junction (ps) hoặc symlink (sh)
+    if [ "$1" = ps ]; then "$PS" -NoProfile -Command "New-Item -ItemType Junction -Path '$(winpath "$2")' -Target '$(winpath "$3")' | Out-Null"
+    else MSYS=winsymlinks:nativestrict ln -s "$3" "$2"; fi
+}
+hrmlink() {  # $1 = impl, $2 = link — gỡ link, không đụng đích
+    if [ "$1" = ps ]; then "$PS" -NoProfile -Command "[IO.Directory]::Delete('$(winpath "$2")')"; else rm "$2"; fi
+}
+has() { case $2 in *"$3"*) ;; *) bad="$bad
+    [$CI/$1] thiếu: $3" ;; esac; }
+hasnt() { case $2 in *"$3"*) bad="$bad
+    [$CI/$1] không được có: $3" ;; esac; }
+fact() { bad="$bad
+    [$CI/$1] $2"; }
+
+check_setup() {  # setup của sj96-workflow-setup trên HOME giả — chạy mọi bản chạy được trên máy (host_impls), cùng kịch
+    # bản, cùng kỳ vọng (không so output sh ↔ ps vì link khác loại). Lỗi đã gặp: link agent cũ/hỏng không nhận ra, hook cài
+    # cho công cụ không có hook, thông báo target thiếu opencode/copilot; xoá/ghi đè file agent của user chỉ vì có chuỗi
+    # marker ở đâu đó; thay junction của user tới ~/dotfiles/.claude/agents; --targets "claude, codex" (có dấu cách) không
+    # cài hook codex (bản sh); gỡ còn để lại "hooks": {...[]} và ~/.codex/hooks.json do setup tạo.
+    host_impls "setup-$1"; bad=""
+    # $1 = bản cần chạy (ps|sh) — mỗi bản một job nền riêng để chạy song song.
+    case " $HIMPLS " in *" $1 "*) HIMPLS=$1 ;; *) echo "✓ setup-$1 (bỏ qua: bản $1 không chạy được trên máy này)"; return 0 ;; esac
+    for CI in $HIMPLS; do setup_case "$CI"; done
+    if [ -n "$bad" ]; then echo "✗ setup-$1:$bad"; else echo "✓ setup-$1"; fi
+}
+setup_case() {  # $1 = impl
+    i=$1; h="$T/setup-home-$i"; S="$HERE/../../sj96-workflow-setup/scripts/setup"
+    mkdir -p "$h/.claude/agents" "$h/.config/opencode/agents"
     printf 'agent của user\n' > "$h/.config/opencode/agents/planner.md"
-    printf '# Sinh bởi agents-sync từ skills/sj96-workflow-setup/agents/old.md\n' > "$h/.config/opencode/agents/old.md"
-    win=""; case $(uname -s) in MINGW*|MSYS*|CYGWIN*) win=1 ;; esac
-    if [ -n "$win" ] && [ -z "$PS" ]; then echo "✓ setup (bỏ qua: Windows không có PowerShell)"; return 0; fi
-    su() { if [ -n "$win" ]; then GUARD_HOME=$(winpath "$h") "$PS" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$HERE/../../sj96-workflow-setup/scripts/setup.ps1")" "$@"
-           else GUARD_HOME=$h sh "$HERE/../../sj96-workflow-setup/scripts/setup.sh" "$@"; fi 2>&1 | tr -d '\r'; }
-    mklink() {  # $1 = link, $2 = đích (thư mục)
-        if [ -n "$win" ]; then "$PS" -NoProfile -Command "New-Item -ItemType Junction -Path '$(winpath "$1")' -Target '$(winpath "$2")' | Out-Null"
-        else ln -s "$2" "$1"; fi
-    }
-    bad=""
-    has() { case $2 in *"$3"*) ;; *) bad="$bad
-    [$1] thiếu: $3" ;; esac; }
-    hasnt() { case $2 in *"$3"*) bad="$bad
-    [$1] không được có: $3" ;; esac; }
-    # 1. Tự phát hiện (.claude + .config/opencode); link cũ đã hỏng → thay
-    mkdir -p "$h/gone/agents"; mklink "$h/.claude/agents/workflow" "$h/gone/agents"; rm -rf "$h/gone"
+    printf -- '---\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/old.md — không sửa tay; sửa file nguồn rồi chạy lại agents-sync.\ndescription: x\n---\n' > "$h/.config/opencode/agents/old.md"
+    su() { hrun "$i" "$S" "$h" "$@"; }
+    # 1. Tự phát hiện (.claude + .config/opencode); link bản cũ (<repo>/.claude/agents) đã hỏng → thay
+    mkdir -p "$h/gone/.claude/agents"; hmklink "$i" "$h/.claude/agents/workflow" "$h/gone/.claude/agents"; rm -rf "$h/gone"
     o=$(su)
     has 1 "$o" "[claude] linked   agents"; has 1 "$o" "[opencode] copied   agent analyst.md"
     has 1 "$o" "[opencode] skip     agent planner.md"; has 1 "$o" "[opencode] removed  agent old.md (không còn trong bộ skill)"
     has 1 "$o" "đã cài agent + hook cho claude,opencode"; hasnt 1 "$o" "[cursor]"; hasnt 1 "$o" "[codex]"; hasnt 1 "$o" "[copilot]"
-    [ -e "$h/.codex" ] && bad="$bad
-    [1] cài hook cho codex dù máy không có ~/.codex"
-    grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null || bad="$bad
-    [1] chưa cài hook guard-acceptance cho claude"
+    [ -e "$h/.codex" ] && fact 1 "cài hook cho codex dù máy không có ~/.codex"
+    grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null || fact 1 "chưa cài hook guard-acceptance cho claude"
     # 2. Chạy lại: không đổi gì
     o=$(su); has 2 "$o" "[claude] ok       agents"; has 2 "$o" "[opencode] ok       agent analyst.md"
     # 3. Target không hợp lệ
     o=$(su --targets claude,xyz); has 3 "$o" "Target 'xyz' không hợp lệ (claude, cursor, codex, opencode, copilot)"
-    # 4. Gỡ: file của user giữ nguyên
+    # 4. Gỡ: file của user giữ nguyên; không để lại "hooks" rỗng
     o=$(su --uninstall); has 4 "$o" "[claude] removed  agents"; has 4 "$o" "[opencode] removed  agent analyst.md"
-    [ -f "$h/.config/opencode/agents/planner.md" ] || bad="$bad
-    [4] xoá mất file agent của user"
-    grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null && bad="$bad
-    [4] hook guard-acceptance còn sau khi gỡ"
+    [ -f "$h/.config/opencode/agents/planner.md" ] || fact 4 "xoá mất file agent của user"
+    grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null && fact 4 "hook guard-acceptance còn sau khi gỡ"
+    grep -q '"hooks"' "$h/.claude/settings.json" 2>/dev/null && fact 4 "còn khoá \"hooks\" rỗng sau khi gỡ: $(tr -d '\r\n ' < "$h/.claude/settings.json")"
     # 5. Link của bộ skill tên cũ (tiền tố khác, còn tồn tại) → thay
-    mkdir -p "$h/x/shi-workflow-setup/agents"; mklink "$h/.claude/agents/workflow" "$h/x/shi-workflow-setup/agents"
+    mkdir -p "$h/x/shi-workflow-setup/agents"; hmklink "$i" "$h/.claude/agents/workflow" "$h/x/shi-workflow-setup/agents"
     o=$(su --targets claude); has 5 "$o" "[claude] linked   agents"
     su --uninstall --targets claude > /dev/null
     # 6. Thư mục của user cùng tên → không đụng
     mkdir -p "$h/.claude/agents/workflow"; o=$(su --targets claude); has 6 "$o" "[claude] skip     agents"
-    if [ -n "$bad" ]; then echo "✗ setup:$bad"; else echo "✓ setup"; fi
+    rm -rf "$h/.claude/agents/workflow"
+    # 7. Link của user tới thư mục agent khác (~/dotfiles/.claude/agents, không phải repo bộ skill) → không đụng, cả khi gỡ
+    mkdir -p "$h/dotfiles/.claude/agents"; printf 'x\n' > "$h/dotfiles/install.sh"; hmklink "$i" "$h/.claude/agents/workflow" "$h/dotfiles/.claude/agents"
+    o=$(su --targets claude); has 7 "$o" "[claude] skip     agents"; hasnt 7 "$o" "[claude] linked"
+    o=$(su --uninstall --targets claude); hasnt 7 "$o" "[claude] removed  agents"
+    [ -d "$h/.claude/agents/workflow" ] && [ -d "$h/dotfiles/.claude/agents" ] || fact 7 "mất link/thư mục dotfiles của user"
+    hrmlink "$i" "$h/.claude/agents/workflow"
+    # 7b. Link hỏng trỏ nơi khác → không đụng
+    mkdir -p "$h/nowhere/other"; hmklink "$i" "$h/.claude/agents/workflow" "$h/nowhere/other"; rm -rf "$h/nowhere"
+    o=$(su --targets claude); has 7b "$o" "[claude] skip     agents"
+    hrmlink "$i" "$h/.claude/agents/workflow"
+    # 7c. Bản clone bố cục cũ của repo này (<repo>/.claude/agents, có install.sh + .claude/skills/*work-pipeline) → thay
+    mkdir -p "$h/oldrepo/.claude/agents" "$h/oldrepo/.claude/skills/work-pipeline"; : > "$h/oldrepo/.claude/skills/work-pipeline/SKILL.md"
+    : > "$h/oldrepo/install.sh"; hmklink "$i" "$h/.claude/agents/workflow" "$h/oldrepo/.claude/agents"
+    o=$(su --targets claude); has 7c "$o" "[claude] linked   agents"
+    su --uninstall --targets claude > /dev/null
+    # 8. File agent của user có chuỗi marker ở thân (không phải dòng header) / header của agent khác → không ghi đè, không xoá
+    mkdir -p "$h/.cursor/agents" "$h/.codex/agents"
+    printf 'agent của tôi\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — không sửa tay\n' > "$h/.cursor/agents/analyst.md"
+    printf -- '---\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — không sửa tay\n---\nplanner của tôi\n' > "$h/.cursor/agents/planner.md"
+    printf 'ghi chú\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/zz-user.md\n' > "$h/.cursor/agents/zz-user.md"
+    printf '# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — bản cũ\nname = "analyst"\n' > "$h/.codex/agents/analyst.toml"
+    mkdir -p "$h/keep"; cp "$h/.cursor/agents/analyst.md" "$h/.cursor/agents/planner.md" "$h/.cursor/agents/zz-user.md" "$h/keep/"
+    o=$(su --targets cursor,codex)
+    has 8 "$o" "[cursor] skip     agent analyst.md"; has 8 "$o" "[cursor] skip     agent planner.md"; has 8 "$o" "[codex] copied   agent analyst.toml"
+    hasnt 8 "$o" "zz-user.md"
+    o=$(su --uninstall --targets cursor,codex); has 8 "$o" "[codex] removed  agent analyst.toml"
+    for n in analyst.md planner.md zz-user.md; do cmp -s "$h/keep/$n" "$h/.cursor/agents/$n" || fact 8 "file của user .cursor/agents/$n bị ghi đè/xoá"; done
+    [ -e "$h/.codex/agents/analyst.toml" ] && fact 8 "không gỡ agent codex của bộ skill"
+    [ -e "$h/.codex/hooks.json" ] && fact 8 "gỡ còn để lại ~/.codex/hooks.json do setup tạo: $(tr -d '\r\n ' < "$h/.codex/hooks.json")"
+    [ -e "$h/.cursor/hooks.json" ] && fact 8 "gỡ còn để lại ~/.cursor/hooks.json do setup tạo: $(tr -d '\r\n ' < "$h/.cursor/hooks.json")"
+    # 9. --targets có dấu cách: chuẩn hoá một lần (trim, bỏ rỗng, bỏ trùng) — hook codex phải được cài/gỡ như agent
+    o=$(su --targets "claude, codex,,codex"); has 9 "$o" "đã cài agent + hook cho claude,codex"
+    grep -q 'guard-acceptance' "$h/.codex/hooks.json" 2>/dev/null && grep -q 'update-check' "$h/.codex/hooks.json" 2>/dev/null || fact 9 "--targets \"claude, codex\" không cài hook codex"
+    o=$(su --uninstall --targets " claude , codex "); has 9 "$o" "đã gỡ agent + hook cho claude,codex"
+    [ -e "$h/.codex/hooks.json" ] && fact 9 "gỡ --targets \" claude , codex \" còn để lại ~/.codex/hooks.json"
+    grep -q '"hooks"' "$h/.claude/settings.json" 2>/dev/null && fact 9 "gỡ còn khoá \"hooks\" trong settings.json"
+}
+
+check_installer() {  # install.ps1 / install.sh từ bản copy của repo ở đường dẫn có [ ] và dấu cách, HOME giả (GUARD_HOME).
+    # Lỗi đã gặp: `install.ps1 -Targets claude,codex` (qua -File) bind thành một chuỗi → không link skill nào mà vẫn cài
+    # agent + hook; target không hợp lệ không dừng; đường dẫn có [ ] (Get-ChildItem không -LiteralPath) → không thấy skill;
+    # output của agents-sync bị nuốt → lỗi chỉ hiện "agents-sync lỗi" không có dòng ERROR.
+    host_impls "installer-$1"; bad=""
+    # $1 = bản cần chạy (ps|sh) — mỗi bản một job nền riêng để chạy song song.
+    case " $HIMPLS " in *" $1 "*) HIMPLS=$1 ;; *) echo "✓ installer-$1 (bỏ qua: bản $1 không chạy được trên máy này)"; return 0 ;; esac
+    R="$T/inst[1] repo $1"; mkdir -p "$R"
+    cp -R "$HERE/../../../skills" "$HERE/../../../install.sh" "$HERE/../../../install.ps1" "$R/"
+    for CI in $HIMPLS; do installer_case "$CI"; done
+    if [ -n "$bad" ]; then echo "✗ installer-$1:$bad"; else echo "✓ installer-$1"; fi
+}
+installer_case() {  # $1 = impl
+    i=$1; h="$T/inst-home-$i"; h2="$T/inst-home2-$i"; mkdir -p "$h" "$h2"
+    ins() {  # $1 = HOME giả, $2 = targets, $3 = u → gỡ
+        if [ "$i" = ps ]; then hrun ps "$R/install" "$1" -Targets "$2" ${3:+-Uninstall}
+        else hrun sh "$R/install" "$1" --targets "$2" ${3:+--uninstall}; fi
+    }
+    # 1. Danh sách target có dấu phẩy + dấu cách → link đúng các tool, cài agent + hook
+    o=$(ins "$h" "claude, codex")
+    has 1 "$o" "[claude] linked  sj96-work-pipeline"; has 1 "$o" "[codex] linked  sj96-work-pipeline"; has 1 "$o" "exit=0"
+    hasnt 1 "$o" "[cursor]"; hasnt 1 "$o" "không hợp lệ"
+    [ -e "$h/.claude/agents/workflow" ] || fact 1 "chưa link agent cho claude"
+    grep -q 'guard-acceptance' "$h/.codex/hooks.json" 2>/dev/null || fact 1 "chưa cài hook codex"
+    # 2. Chạy lại: không đổi gì
+    o=$(ins "$h" "claude, codex"); has 2 "$o" "[claude] ok      sj96-work-pipeline"; has 2 "$o" "exit=0"
+    # 3. Target không hợp lệ → dừng trước khi làm gì
+    o=$(ins "$h2" "claude,xyz"); has 3 "$o" "Target 'xyz' không hợp lệ (dùng claude, codex, cursor)"; hasnt 3 "$o" "exit=0"
+    [ -z "$(ls -A "$h2")" ] || fact 3 "target không hợp lệ mà vẫn ghi vào HOME: $(ls -A "$h2" | tr '\n' ' ')"
+    # 4. agents-sync lỗi → hiện dòng ERROR, exit ≠ 0
+    printf -- '---\nname: zz-bad\ndescription: x\n---\n\nthân\n' > "$R/skills/sj96-workflow-setup/agents/zz-bad.md"
+    o=$(ins "$h" "claude"); has 4 "$o" "ERROR skills/sj96-workflow-setup/agents/zz-bad.md"; hasnt 4 "$o" "exit=0"
+    rm -f "$R/skills/sj96-workflow-setup/agents/zz-bad.md"
+    # 5. Gỡ
+    o=$(ins "$h" "claude, codex" u); has 5 "$o" "[claude] removed sj96-work-pipeline"; has 5 "$o" "[codex] removed sj96-work-pipeline"
+    [ -e "$h/.claude/agents/workflow" ] && fact 5 "còn link agent sau khi gỡ"
+    grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null && fact 5 "còn hook sau khi gỡ"
 }
 
 # ---------- fixture ----------
@@ -601,8 +820,13 @@ if [ -z "${CONF_WORKER:-}" ]; then
     done; done
     ( sh "$HERE/guard-scope.test.sh" > "$T/guard-scope.log" 2>&1; echo $? > "$T/guard-scope.code" ) &
     check_meta > "$T/meta.log" 2>&1 &
+    check_process > "$T/process.log" 2>&1 &
+    ( . "$HERE/process-pipelines.sh"; check_pipelines ) > "$T/pipelines.log" 2>&1 &   # 15 pipeline mở rộng: tài liệu, scope, agent
     check_unc "$SCRIPTS" > "$T/unc.log" 2>&1 &
-    check_setup > "$T/setup.log" 2>&1 &
+    for ci in ps sh; do
+        check_setup "$ci" > "$T/setup-$ci.log" 2>&1 &
+        check_installer "$ci" > "$T/installer-$ci.log" 2>&1 &
+    done
 else
     for impl in $IMPLS; do build "$T/$impl"; done
 fi
@@ -705,6 +929,36 @@ expect system_impact "Mức tổng 'Thấp' phải bằng mức cao nhất của
 expect system_impact "mức Cao cần 'Biện pháp'"
 expect system_impact "RESULT: PASS"
 
+# Lỗi đã gặp: dòng # trong code fence (``` hoặc ~~~) bị coi là heading → cắt mục 5 và khối TS-01; placeholder trong ~~~ bị bắt.
+s_fence() {
+    A="$2/$F/analysis.md"; C="$2/$F/acceptance.md"
+    awk '/^## 5\. Yêu cầu chi tiết/ { print; print "~~~markdown"; print "## Ghi chú: không phải heading <tên mục>"; print "~~~"; next } { print }' "$A" > "$A.tmp" && cat "$A.tmp" > "$A"
+    awk '/^- \*\*Dữ liệu kiểm thử:\*\* `phone = 0912345678`/ { print; print "````sh"; print "# tạo dữ liệu"; print "```"; print "## vẫn trong fence"; print "````"; next } { print }' "$C" > "$C.tmp" && cat "$C.tmp" > "$C"
+    touch "$2/$F/reviews/"*.md; touch "$2/$F/reviews/reviewer-plan.md"
+    run "$1" pipeline-check verify "$2/$F" --stage plan
+    rm -f "$A.tmp" "$C.tmp"; write_valid "$2/$F"
+}
+step fence s_fence
+expect fence "RESULT: PASS"
+expect_not fence "TS-01 thiếu"
+expect_not fence "placeholder"
+
+# Lỗi đã gặp: mọi <…> đều bị coi là placeholder (< 0 hoặc >, <br>, autolink). Chỉ chỗ trống dạng template mới bị bắt.
+s_placeholder() {
+    C="$2/$F/acceptance.md"
+    sed -e 's/^| 1 | Nhập SĐT 9 số | Lỗi "SĐT không hợp lệ" |$/| 1 | Nhập SĐT 9 số, số tiền < 0 hoặc > 10<br>dòng 2 | Lỗi "SĐT không hợp lệ"<br\/> |/' \
+        -e 's/^- \*\*Nguồn:\*\* R1$/- **Nguồn:** R1 <https:\/\/jira.example\/browse\/OTP-1>/' \
+        -e 's/^- \*\*Dọn dẹp:\*\* xoá OTP đã sinh, đăng xuất$/- **Dọn dẹp:** xoá OTP đã sinh<br>đăng xuất/' \
+        -e 's/^- \*\*Bằng chứng phải nộp:\*\* tên test$/- **Bằng chứng phải nộp:** <tên file log>/' "$C" > "$C.tmp" && cat "$C.tmp" > "$C"
+    run "$1" pipeline-check verify "$2/$F" --stage plan
+    rm -f "$C.tmp"; write_valid "$2/$F"
+}
+step placeholder s_placeholder
+expect placeholder "placeholder chưa điền: <tên file log>"
+expect_not placeholder "placeholder chưa điền: < 0"
+expect_not placeholder "placeholder chưa điền: <br"
+expect_not placeholder "placeholder chưa điền: <https"
+
 section plan2 setup_login
 s_arch() {  # 6.4 độ phù hợp kiến trúc + field mục 2
     A="$2/$F/analysis.md"
@@ -764,6 +1018,19 @@ expect_not gates "tên task dài"
 expect gates "docs/work-plan.md: chưa có hạng mục cho login"
 expect gates "reviews/reviewer-plan.md: cũ hơn analysis.md"
 
+# Lỗi đã gặp: hạng mục khớp chuỗi con của slug (login-v2 thoả login); dòng bảng thụt bằng tab bị bỏ ở bản sh.
+s_workplan_word() {
+    W="$2/docs/work-plan.md"
+    sed 's/`login`/`login-v2`/' "$W" > "$W.tmp" && cat "$W.tmp" > "$W"
+    echo "== v2"; run "$1" pipeline-check verify "$2/$F" --stage plan
+    write_workplan "$2"; awk '/`login`/ { printf "\t" } { print }' "$W" > "$W.tmp" && cat "$W.tmp" > "$W"; rm -f "$W.tmp"
+    echo "== tab"; run "$1" pipeline-check verify "$2/$F" --stage plan
+    write_workplan "$2"
+}
+step workplan_word s_workplan_word
+expect workplan_word "docs/work-plan.md: chưa có hạng mục cho login"
+expect workplan_word "RESULT: PASS"
+
 section main
 s_done_early() { run "$1" pipeline-check verify "$2/$F" --stage done; }
 step done_early s_done_early
@@ -782,12 +1049,13 @@ step done_nolog s_done_nolog
 expect done_nolog "changelog.md: không tồn tại"
 
 s_changelog_bad() {
-    write_changelog "$2/$F" bad; mkdir -p "$2/$F/changelog"; echo "| x |" > "$2/$F/changelog/T1.md"
+    write_changelog "$2/$F" bad; mkdir -p "$2/$F/changelog"; echo "| x |" > "$2/$F/changelog/T1.md"; echo "| x |" > "$2/$F/changelog/T2.MD"
     run "$1" pipeline-check verify "$2/$F" --stage done; rm -rf "$2/$F/changelog"
 }
 step changelog_bad s_changelog_bad
 expect changelog_bad "T9 không có trong bảng Tổng quan"
 expect changelog_bad "changelog/T1.md: chưa gộp vào changelog.md"
+expect changelog_bad "changelog/T2.MD: chưa gộp vào changelog.md"
 expect changelog_bad "thao tác 'đổi' không hợp lệ"
 expect changelog_bad "src/features/payment/fee.ts thiếu nguồn ở cột Vì sao"
 expect changelog_bad "sửa src/features/payment/fee.ts ngoài kế hoạch T1"
@@ -880,6 +1148,32 @@ step run_mutation s_run_mutation
 expect run_mutation "low: exit 1"
 grep -q "(2 lỗi)" "$T/sh.run_mutation.out" && { FAILS=$((FAILS + 1)); echo "✗ run_mutation: mutation.core lẽ ra PASS nhờ .pass"; }
 expect run_mutation "pipeline.conf: không có lệnh e2e.*"
+
+# Lỗi đã gặp: | trong `code` và \| (GFM) bị tách cột → cột Vì sao lệch.
+s_cl_cells() {
+    write_changelog "$2/$F" good
+    sed 's/| requestOtp() |/| requestOtp() `a | b` và c \\| d |/' "$2/$F/changelog.md" > "$2/$F/cl.tmp" && cat "$2/$F/cl.tmp" > "$2/$F/changelog.md"; rm "$2/$F/cl.tmp"
+    grep -F 'requestOtp' "$2/$F/changelog.md"
+    run "$1" pipeline-check verify "$2/$F" --stage done
+    write_changelog "$2/$F" good
+}
+step cl_cells s_cl_cells
+expect cl_cells 'requestOtp() `a | b` và c /| d'
+expect_not cl_cells "thiếu nguồn ở cột Vì sao"
+expect_not cl_cells "dòng thiếu Task"
+expect_not cl_cells "ngoài kế hoạch"
+
+# Lỗi đã gặp: đổi tên chỉ khác hoa/thường — bản sh báo "ghi xoá nhưng file vẫn còn" trên hệ thống file không phân biệt hoa/thường.
+s_cl_case() {
+    write_changelog "$2/$F" good
+    printf '| 2026-11-28 | T1 | xoá | `src/Foo.ts` | đổi tên | Phát sinh: đổi tên file | |\n| 2026-11-28 | T1 | tạo | `src/foo.ts` | đổi tên | Phát sinh: đổi tên file | |\n' >> "$2/$F/changelog.md"
+    echo x > "$2/src/foo.ts"
+    run "$1" pipeline-check verify "$2/$F" --stage done
+    rm -f "$2/src/foo.ts"; write_changelog "$2/$F" good
+}
+step cl_case s_cl_case
+expect_not cl_case "src/Foo.ts: changelog ghi"
+expect_not cl_case "src/foo.ts: changelog ghi"
 
 section main
 s_lint_changed() { echo "rule=0" > "$2/lint.cfg"; run "$1" pipeline-check verify "$2/$F" --stage done; }
@@ -1012,6 +1306,98 @@ expect merge "# wv — Changelog"
 expect merge "| 1 | T3 | tạo | \`src/c.ts\` | x | R1 | |"
 expect merge "RESULT: PASS — không có changelog/<task>.md để gộp"
 expect_not merge "CÒN changelog/"
+
+# Lỗi đã gặp (waves): Done/DOING/Blocked bị coi là todo, phụ thuộc t1 bị bỏ qua, ID trùng, heading ### không phải task không
+# reset task hiện tại, file lấy từ backtick đầu tiên của dòng (identifier) thay vì cột Đường dẫn, tasks.md có BOM.
+s_waves_strict() {
+    mkdir -p "$2/wc"; cat > "$2/wc/tasks.md" <<'EOF'
+## Tổng quan
+| # | Task | Phụ thuộc | Trạng thái |
+|---|---|---|---|
+| T1 | a | — | done |
+| T2 | b | t1 | đang làm |
+| T2 | b2 | — | todo |
+| T3 | c | T1–T2 | todo |
+| T4 | d | T1 (API) | todo |
+EOF
+    echo "== lỗi"; run "$1" pipeline-check waves "$2/wc"
+    mkdir -p "$2/wd"; printf '## Tổng quan\n| # | Task | Phụ thuộc |\n|---|---|---|\n| T1 | a | — |\n' > "$2/wd/tasks.md"
+    echo "== thiếu cột"; run "$1" pipeline-check waves "$2/wd"
+    mkdir -p "$2/we"; cat > "$2/we/tasks.md" <<'EOF'
+## Tổng quan
+| # | Task | Phụ thuộc | Trạng thái |
+|---|---|---|---|
+| T1 | a | — | Done |
+| T2 | b | t1 | DOING |
+| T3 | c | T1 | todo |
+| T4 | d | — |  Blocked (chờ API)  |
+| T5 | e | t3 | Todo |
+| T6 | f | — | todo |
+| T7 | g | — | todo |
+
+### T2 — b
+| Thao tác | Đường dẫn | Nội dung |
+|---|---|---|
+| sửa | `./src/a.ts` | x |
+### Ghi chú chung
+| Thao tác | Đường dẫn | Nội dung |
+|---|---|---|
+| sửa | `src/x.ts` | x |
+### T3 — c
+| Thao tác | Đường dẫn | Nội dung |
+|---|---|---|
+| sửa `fooBar()` | src/a.ts | gọi `fooBar()` |
+### T7 — g
+| Thao tác | Đường dẫn | Nội dung |
+|---|---|---|
+| tạo | `src/x.ts` | x |
+EOF
+    echo "== hợp lệ"; run "$1" pipeline-check waves "$2/we"
+    mkdir -p "$2/wf"; printf '\357\273\277## Tổng quan\n| # | Task | Phụ thuộc | Trạng thái |\n|---|---|---|---|\n| T9 | a | — | todo |\n' > "$2/wf/tasks.md"
+    echo "== bom"; run "$1" pipeline-check waves "$2/wf"
+}
+step waves_strict s_waves_strict
+expect waves_strict "tasks.md: T2 trạng thái 'đang làm' không hợp lệ (todo | doing | done | blocked (<lý do>))"
+expect waves_strict "tasks.md: trùng ID T2 trong bảng Tổng quan"
+expect waves_strict "tasks.md: T3 phụ thuộc 'T1–T2' không hợp lệ"
+expect waves_strict "tasks.md: T4 phụ thuộc 'T1 (API)' không hợp lệ"
+expect waves_strict "tasks.md: bảng Tổng quan thiếu cột 'Trạng thái'"
+expect waves_strict "Đã xong: T1"
+expect waves_strict "Bị chặn: T4"
+expect waves_strict "Đợt 1: T2 (đang chạy), T6, T7"
+expect waves_strict "  T3: chung file \`src/a.ts\` với T2 → đợt sau"
+expect waves_strict "Đợt 2: T3"
+expect waves_strict "Đợt 3: T5"
+expect waves_strict "Giao ngay: T6, T7"
+expect waves_strict "WARN tasks.md: T5 không có file Output (cột Đường dẫn) — không kiểm được xung đột file"
+expect waves_strict "WARN tasks.md: T6 không có file Output"
+expect waves_strict "RESULT: PASS (3 đợt, 6 task chưa xong)"
+expect waves_strict "Đợt 1: T9"
+expect_not waves_strict "T7: chung file"
+expect_not waves_strict "WARN tasks.md: T4"
+
+# Lỗi đã gặp (merge-changelog): fragment có BOM mất dòng đầu, tên có dấu cách/ký tự glob làm vỡ vòng lặp, .MD bị bỏ qua,
+# T10 gộp trước T2, dòng nối vào cuối file (ngoài bảng), thư mục feature không tồn tại vẫn PASS.
+s_merge_more() {
+    d="$2/wm"; mkdir -p "$d/changelog"
+    printf '# wm — Changelog\n\n| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |\n|---|---|---|---|---|---|---|\n| 1 | T1 | tạo | `src/1.ts` | x | R1 | |\n\n## Ghi chú\n- x\n' > "$d/changelog.md"
+    printf '\357\273\277| 1 | T2 | tạo | `src/2.ts` | x | R1 | |\n' > "$d/changelog/T2.md"
+    printf '| 1 | T10 | tạo | `src/10.ts` | x | R1 | |\n' > "$d/changelog/T10.md"
+    printf '| 1 | T3 | tạo | `src/3.ts` | x | R1 | |\n' > "$d/changelog/T3.MD"
+    printf '| 1 | Ta | tạo | `src/a.ts` | x | R1 | |\n' > "$d/changelog/a b.md"
+    printf '| 1 | Tx | tạo | `src/x.ts` | x | R1 | |\n' > "$d/changelog/x[1].md"
+    run "$1" pipeline-check merge-changelog "$d"; tr '\n' '~' < "$d/changelog.md"; echo; [ -d "$d/changelog" ] && echo "CÒN changelog/"
+    e="$2/wn"; mkdir -p "$e/changelog"; printf '# wn — Changelog\n\nChưa có bảng.\n' > "$e/changelog.md"
+    printf '| 1 | T1 | tạo | `src/1.ts` | x | R1 | |\n' > "$e/changelog/T1.md"
+    run "$1" pipeline-check merge-changelog "$e"; tr '\n' '~' < "$e/changelog.md"; echo
+    run "$1" pipeline-check merge-changelog "$2/khong-co"
+}
+step merge_more s_merge_more
+expect merge_more "RESULT: PASS — đã gộp 5 dòng từ 5 file"
+expect merge_more '# wm — Changelog~~| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |~|---|---|---|---|---|---|---|~| 1 | T1 | tạo | `src/1.ts` | x | R1 | |~| 1 | T2 | tạo | `src/2.ts` | x | R1 | |~| 1 | T3 | tạo | `src/3.ts` | x | R1 | |~| 1 | T10 | tạo | `src/10.ts` | x | R1 | |~| 1 | Ta | tạo | `src/a.ts` | x | R1 | |~| 1 | Tx | tạo | `src/x.ts` | x | R1 | |~~## Ghi chú~- x~'
+expect merge_more '# wn — Changelog~~Chưa có bảng.~~| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |~|---|---|---|---|---|---|---|~| 1 | T1 | tạo | `src/1.ts` | x | R1 | |~'
+expect merge_more "khong-co: không tồn tại"
+expect_not merge_more "CÒN changelog/"
 
 # ---------- test scenario (skill sj96-test-design) ----------
 section tests setup_login
@@ -1457,6 +1843,105 @@ expect g_changelog "sửa specs/vi/so-du/du-lieu.spec: scenario chỉ được s
 expect_not g_changelog "sửa specs/vi/so-du/thieu-tag.spec: scenario chỉ"
 expect_not g_changelog "sửa specs/vi/so-du/chuan-bi.cpt: scenario chỉ"
 
+# Lỗi đã gặp: scenario data table có nhiều mục cùng tag (mỗi dòng bảng một mục) — sh lấy mục đầu, ps lấy mục cuối.
+write_report_rows() {  # $1 = root, $2/$3 = trạng thái dòng 1/2 của ts-02
+    mkdir -p "$1/reports/json-report"
+    printf '{\n\t"specResults": [\n\t\t{\n\t\t\t"fileName": "C:\\\\proj\\\\specs\\\\vi\\\\so-du\\\\xem-so-du.spec",\n\t\t\t"scenarios": [\n\t\t\t\t{\n\t\t\t\t\t"scenarioHeading": "a",\n\t\t\t\t\t"tags": ["ts-01"],\n\t\t\t\t\t"executionStatus": "passed"\n\t\t\t\t},\n\t\t\t\t{\n\t\t\t\t\t"scenarioHeading": "b",\n\t\t\t\t\t"tableRowIndex": 0,\n\t\t\t\t\t"tags": ["ts-02"],\n\t\t\t\t\t"executionStatus": "%s"\n\t\t\t\t},\n\t\t\t\t{\n\t\t\t\t\t"scenarioHeading": "b",\n\t\t\t\t\t"tableRowIndex": 1,\n\t\t\t\t\t"tags": ["ts-02"],\n\t\t\t\t\t"executionStatus": "%s"\n\t\t\t\t}\n\t\t\t]\n\t\t}\n\t]\n}\n' "$2" "$3" > "$1/reports/json-report/result.json"
+}
+s_g_report_rows() {
+    write_report_rows "$2" passed failed; run "$1" pipeline-check verify "$2/$G" --stage done | grep 'TS-0' | sed 's/^/dòng 2 failed: /'
+    write_report_rows "$2" failed passed; run "$1" pipeline-check verify "$2/$G" --stage done | grep 'TS-0' | sed 's/^/dòng 1 failed: /'
+    write_report_rows "$2" passed passed; run "$1" pipeline-check verify "$2/$G" --stage done | grep 'TS-0' | sed 's/^/passed: /'
+}
+step g_report_rows s_g_report_rows
+expect g_report_rows "dòng 2 failed: reports/json-report/result.json: TS-02 (specs/vi/so-du/xem-so-du.spec) = failed trong báo cáo Gauge (1/2 mục data table không passed)"
+expect g_report_rows "dòng 1 failed: reports/json-report/result.json: TS-02 (specs/vi/so-du/xem-so-du.spec) = failed trong báo cáo Gauge (1/2 mục data table không passed)"
+expect_not g_report_rows "passed: "
+expect_not g_report_rows "TS-01 (specs"
+
+# Lỗi đã gặp: pipeline.conf có UTF-8 BOM → bản sh đọc sai key ở dòng 1 (e2e.report) và đọc nhầm báo cáo mặc định.
+s_g_conf_bom() {
+    { printf '\357\273\277e2e.report = reports/khac.json\n'; cat "$2/docs/pipeline.conf"; } > "$2/conf.tmp" && cat "$2/conf.tmp" > "$2/docs/pipeline.conf"; rm "$2/conf.tmp"
+    run "$1" pipeline-check verify "$2/$G" --stage done
+}
+step g_conf_bom s_g_conf_bom
+expect g_conf_bom "reports/khac.json: không có báo cáo Gauge"
+
+# ---------- đóng băng lại (freeze chạy lại khi đã có [current]), concept dùng chung, restart ----------
+section frz
+s_frz_freeze() {  # concept dùng chung ngoài thư mục spec (gọi trực tiếp + gián tiếp) đóng băng cùng spec; lint có dấu cách
+    r=$2; write_gauge_feature "$r"; add_ts02 "$r"
+    printf '* kiểm tra số dư chung của ví "của mình"\n' >> "$r/specs/vi/so-du/xem-so-du.spec"
+    printf '# kiểm tra số dư chung của ví <whose>\n* chuẩn bị dữ liệu ví <whose>\n' > "$r/specs/concepts/vi.cpt"
+    printf '# chuẩn bị dữ liệu ví <whose>\n* gửi request xem số dư ví <whose>\n' > "$r/specs/concepts/chung.cpt"
+    echo "frozen = docs/quy tac.md" >> "$r/docs/pipeline.conf"; echo "rule" > "$r/docs/quy tac.md"
+    run "$1" pipeline-check freeze "$r/$G"; sed 's/[0-9a-f]\{64\}/<SHA>/' "$r/$G/freeze.ini" | grep -E '^(spec|lint)'
+}
+step frz_freeze s_frz_freeze
+expect frz_freeze "spec = specs/concepts/vi.cpt <SHA>"
+expect frz_freeze "spec = specs/concepts/chung.cpt <SHA>"
+expect frz_freeze "spec = specs/vi/so-du/so-du.cpt <SHA>"
+expect frz_freeze "lint = docs/quy tac.md <SHA>"
+expect frz_freeze "gauge files frozen: 4"
+expect_not frz_freeze "specs/concepts/login.cpt"
+
+# Lỗi đã gặp: bản sh đọc freeze.ini bằng read -r rel h → đường dẫn có dấu cách bị hiểu sai.
+s_frz_spaces() {
+    echo "== nguyên"; run "$1" pipeline-check verify "$2/$G" --stage done | grep -F 'quy'
+    echo "rule2" > "$2/docs/quy tac.md"
+    echo "== sửa"; run "$1" pipeline-check verify "$2/$G" --stage done | grep -F 'quy'
+    echo "rule" > "$2/docs/quy tac.md"
+}
+step frz_spaces s_frz_spaces
+expect frz_spaces "docs/quy tac.md: lint config/conventions bị sửa sau khi đóng băng"
+expect_not frz_spaces "docs/quy:"
+
+# Lỗi đã gặp: acceptance FROZEN bị sửa rồi đổi trạng thái về DRAFT → freeze đóng băng lại tại chỗ.
+s_frz_acc() {
+    af="$2/$G/acceptance.md"; chmod u+w "$af"; cp "$af" "$2/acc.bak"   # không dùng biến a: run() dùng cho bản ps
+    sed -e 's/\*\*Trạng thái:\*\* FROZEN/**Trạng thái:** DRAFT/' -e 's/staging, tài khoản test$/staging, tài khoản test mới/' "$2/acc.bak" > "$af"
+    touch "$2/$G/reviews/reviewer-plan.md"
+    run "$1" pipeline-check freeze "$2/$G"
+    cat "$2/acc.bak" > "$af"; chmod a-w "$af"; rm "$2/acc.bak"
+}
+step frz_acc s_frz_acc
+expect frz_acc "acceptance.md: đã đóng băng rồi bị sửa (hash lệch)"
+expect_not frz_acc "FROZEN v1, read-only"
+
+# Lỗi đã gặp: freeze chạy lại hợp thức hoá spec/concept Gauge và lint config đã bị sửa.
+s_frz_spec() {
+    c="$2/specs/concepts/chung.cpt"; cp "$c" "$2/c.bak"; echo '* kiểm tra số dư' >> "$c"
+    echo "== spec"; run "$1" pipeline-check freeze "$2/$G"
+    cat "$2/c.bak" > "$c"; rm "$2/c.bak"
+    echo "rule=9" > "$2/lint.cfg"
+    echo "== lint"; run "$1" pipeline-check freeze "$2/$G"
+    echo "rule=1" > "$2/lint.cfg"; touch "$2/$G/reviews/reviewer-plan.md"
+    echo "== không đổi"; run "$1" pipeline-check freeze "$2/$G"
+}
+step frz_spec s_frz_spec
+expect frz_spec "specs/concepts/chung.cpt: spec/concept Gauge đã đóng băng cùng acceptance bị sửa"
+expect frz_spec "lint.cfg: lint config/conventions bị sửa sau khi đóng băng — cần user đồng ý rồi chạy 'freeze --lint-only --reason'"
+expect frz_spec "Không đóng băng lại: file đã đóng băng bị sửa."
+expect frz_spec "FROZEN v1, read-only"
+
+# Lỗi đã gặp: ps restart với đường dẫn tương đối xoá luôn acceptance vừa lưu trữ; sh lỗi bát phân với Version v08.
+s_frz_restart() {
+    (cd "$2" && run "$1" pipeline-check restart "$G" --reason "TS-01 sai")
+    sed 's/Version:\*\* v1/Version:** v2/' "$2/$G/acceptance-v1.md" > "$2/$G/acceptance.md"
+    (cd "$2" && run "$1" pipeline-check restart "$G" --reason "TS-02 sai")
+    sed 's/Version:\*\* v2/Version:** v08/' "$2/$G/acceptance-v2.md" > "$2/$G/acceptance.md"
+    (cd "$2" && run "$1" pipeline-check restart "$G" --reason "TS-02 vẫn sai")
+    ls "$2/$G" | sed 's/^/ls: /'
+    sed 's/[0-9a-f]\{64\}/<SHA>/' "$2/$G/freeze.ini" | grep -v '^\(at\|restarted_at\|archive.deleted_at\) = '
+}
+step frz_restart s_frz_restart
+expect frz_restart "acceptance.md → acceptance-v2.md (read-only, lưu trữ)"
+expect frz_restart "acceptance mới: DRAFT, Version v9."
+expect frz_restart "ls: acceptance-v08.md"
+expect_not frz_restart "ls: acceptance-v1.md"
+expect_not frz_restart "ls: acceptance-v2.md"
+expect frz_restart "archive.file = acceptance-v2.md"
+
 # ---------- guard ----------
 section guard
 guard_case() {  # $1 = impl, $2 = root, $3 = client, $4 = json → in exit code + stderr
@@ -1492,6 +1977,143 @@ s_guard() {
 }
 step guard s_guard
 
+# Lỗi đã gặp (review hook 2026-12): đường dẫn có dấu cách/ngoặc/&/'/tiếng Việt, đường dẫn POSIX (/c/..., /tmp/...) với bản
+# ps, TAB làm dấu cách, chữ pipeline-check trong comment/đối số, cd/$(...)/backtick/xargs/glob/biến/cả thư mục, sed -Ei/-ri/w,
+# sort -o, uniq, hoa thường + %TEMP%, spec tìm theo thư mục của file (cwd ngoài project, project lồng nhau), JSON lỗi,
+# done_at rỗng/[CURRENT]; và chiều ngược lại: lệnh chỉ đọc (| > trong ngoặc, markdownlint, heredoc...) không bị chặn nhầm.
+# Mỗi case in "<id> exit=<n> <loại lý do>" — loại lý do không phụ thuộc đường dẫn fixture nên so được sh ↔ ps.
+gkind() {
+    case $1 in
+        *"thư mục chứa"*) echo dir ;; *"glob khớp"*) echo glob ;; *"không xác định"*) echo var ;; *"tên khớp"*) echo name ;;
+        *"spec/concept"*) echo spec ;; *"freeze.ini chỉ"*) echo frz ;; *"acceptance cũ"*) echo old ;; *FROZEN*) echo acc ;;
+        *JSON*) echo json ;; '') echo - ;; *) echo other ;;
+    esac
+}
+jstr() {  # chuỗi → nội dung chuỗi JSON (\ " TAB xuống dòng)
+    printf '%s' "$1" | sed "s/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g; s/$(printf '\t')/\\\\t/g" | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }'
+}
+mpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+dpath() {  # dạng /c/... của Git Bash (không qua mount /tmp)
+    m=$(mpath "$1"); case $m in ?:*) printf '/%s%s' "$(printf '%s' "$m" | cut -c1 | tr 'A-Z' 'a-z')" "${m#?:}" ;; *) printf '%s' "$m" ;; esac
+}
+gcase() {  # $1 = impl, $2 = id, $3 = tool (Edit|Write|Bash|PowerShell|RAW), $4 = cwd, $5 = lệnh / file_path / JSON thô
+    gcw=$(jstr "$(winpath "$4")")
+    case $3 in
+        Edit|Write) gj="{\"tool_name\":\"$3\",\"cwd\":\"$gcw\",\"tool_input\":{\"file_path\":\"$(jstr "$5")\",\"old_string\":\"a\"}}" ;;
+        RAW) gj=$5 ;;
+        *) gj="{\"tool_name\":\"$3\",\"cwd\":\"$gcw\",\"tool_input\":{\"command\":\"$(jstr "$5")\"}}" ;;
+    esac
+    printf '%s' "$gj" | run "$1" guard-acceptance --client claude > "$T/g.out" 2> "$T/g.err"; gcode=$?
+    echo "$2 exit=$gcode $(gkind "$(tr -d '\r' < "$T/g.err")")"
+}
+graw() {  # $1 = impl, $2 = id, $3 = stdin thô — chạy có timeout (hook treo = Claude Code kẹt ở mọi tool call)
+    if [ "$1" = sh ]; then printf '%s' "$3" | timeout 10 sh "$SCRIPTS/guard-acceptance.sh" --client claude > /dev/null 2> "$T/g.err"
+    else printf '%s' "$3" | timeout 10 "$PS" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$SCRIPTS/guard-acceptance.ps1")" --client claude > /dev/null 2> "$T/g.err"; fi
+    echo "$2 exit=$? $(gkind "$(tr -d '\r' < "$T/g.err")")"
+}
+mkgproj() {  # $1 = gốc project, $2 = header section freeze.ini, $3 = dòng done_at (có thể rỗng)
+    mkdir -p "$1/docs/features/login" "$1/specs" "$1/src"; : > "$1/docs/pipeline.conf"
+    printf '> **Trạng thái:** FROZEN\n' > "$1/docs/features/login/acceptance.md"
+    printf 'x\n' > "$1/docs/features/login/acceptance-v1.md"; printf 'x\n' > "$1/docs/features/login/tasks.md"
+    printf '%s\nversion = v2\n%s\nspec = specs/login.spec 0123abcd\n' "$2" "$3" > "$1/docs/features/login/freeze.ini"
+    printf '# a\n' > "$1/specs/login.spec"; printf 'x\n' > "$1/src/a.ts"
+}
+# guard_paths dựng project riêng (mkgproj) → section riêng, chạy song song với section guard.
+setup_gpaths() {  # như đầu bước guard: acceptance FROZEN + acceptance-v1.md của feature login
+    for impl in $IMPLS; do r="$T/$impl"; mkdir -p "$r/$F"
+        printf '> **Trạng thái:** FROZEN\n' > "$r/$F/acceptance.md"; printf 'x\n' > "$r/$F/acceptance-v1.md"; done
+}
+section gpaths setup_gpaths
+s_guard_paths() {
+    r=$2; A=docs/features/login/acceptance.md
+    printf '[current]\nversion = v1\nspec = specs/login.spec 0123abcd\n' > "$r/$F/freeze.ini"; mkdir -p "$r/specs"; printf '# a\n' > "$r/specs/login.spec"
+    SP="$r/sp/my proj (a) & 'b'"; VN="$r/vn/dự-án"; OUT=$(dirname "$r")
+    mkgproj "$SP" '[CURRENT]' 'done_at ='; mkgproj "$VN" '[current]' ''
+    # 1: đường dẫn có dấu cách ( & '
+    gcase "$1" p01 Edit "$r" "$(winpath "$SP/$A")"
+    gcase "$1" p02 Write "$r" "$(winpath "$SP/docs/features/login/freeze.ini")"
+    gcase "$1" p03 Edit "$r" "$(winpath "$SP/docs/features/login/acceptance-v1.md")"
+    gcase "$1" p05 Bash "$r" "sed -i s/a/b/ \"$(mpath "$SP/$A")\""
+    gcase "$1" p06 Bash "$SP" "sed -i s/a/b/ $A"
+    # 2: tiếng Việt (cygpath dưới LC_ALL=C)
+    gcase "$1" v01 Edit "$VN" "$A"
+    gcase "$1" v02 Bash "$VN" "sed -i s/a/b/ $A"
+    # 3: đường dẫn POSIX của Git Bash
+    gcase "$1" x01 Bash "$r" "sed -i s/a/b/ $(dpath "$r/$A")"
+    gcase "$1" x02 Bash "$r" "echo x >> $(dpath "$r/$F/acceptance-v1.md" | sed 's|^/\(.\)/|/cygdrive/\1/|')"
+    gcase "$1" x03 Bash "$r" "rm \"$(dpath "$SP/docs/features/login/freeze.ini")\""
+    # 4: TAB
+    gcase "$1" t01 Bash "$r" "sed	-i	s/a/b/	$A"
+    # 5: chữ pipeline-check không phải lệnh pipeline-check
+    gcase "$1" c01 Bash "$r" "sed -i s/a/b/ $A # pipeline-check"
+    gcase "$1" c02 Bash "$r" "sed -i s/a/b/ $A --posix=pipeline-check"
+    gcase "$1" c03 Bash "$r" "sh x/pipeline-check.sh freeze docs/features/login"
+    # 6: cd, $(...), backtick, xargs, glob, biến, cả thư mục
+    gcase "$1" d01 Bash "$r" "cd docs/features/login && sed -i s/a/b/ acceptance.md"
+    gcase "$1" d02 Bash "$r" "echo \$(sed -i s/a/b/ $A)"
+    gcase "$1" d03 Bash "$r" "echo \`sed -i s/a/b/ $A\`"
+    gcase "$1" d04 Bash "$r" "echo $A | xargs sed -i s/a/b/"
+    gcase "$1" d05 Bash "$r" "sed -i s/a/b/ docs/features/login/accept*.md"
+    gcase "$1" d06 Bash "$r" "rm -rf d*"
+    gcase "$1" d07 Bash "$r" 'f=accept; sed -i s/a/b/ docs/features/login/${f}ance.md'
+    gcase "$1" d08 Bash "$r" "rm -rf docs/features/login"
+    gcase "$1" d09 Bash "$r" "cp -r /tmp/x/. docs/features/login/"
+    gcase "$1" d10 Bash "$r" "git checkout HEAD~1 -- docs/features/login"
+    gcase "$1" d11 Bash "$r" "rm -rf ."
+    gcase "$1" d12 Bash "$r" "find docs -name acceptance.md | xargs sed -i s/a/b/"
+    gcase "$1" d13 PowerShell "$r" "Remove-Item -Recurse docs\\features\\login"
+    gcase "$1" d14 Bash "$r" "bash -c 'sed -i s/a/b/ $A'"
+    # 7: lệnh lọc nhưng ghi file
+    gcase "$1" w01 Bash "$r" "sed -Ei s/a/b/ $A"
+    gcase "$1" w02 Bash "$r" "sed -ri s/a/b/ $A"
+    gcase "$1" w03 Bash "$r" "sed -i.bak s/a/b/ $A"
+    gcase "$1" w04 Bash "$r" "sed --in-place=.bak s/a/b/ $A"
+    gcase "$1" w05 Bash "$r" "sed -n 'w $A' src/a.ts"
+    gcase "$1" w06 Bash "$r" "sort -o $A src/a.ts"
+    gcase "$1" w07 Bash "$r" "uniq src/a.ts $A"
+    gcase "$1" w08 Bash "$r" "cat src/a.ts | tee $A"
+    # 8: hoa thường, %TEMP% (đường dẫn ổ đĩa của project nằm trong /tmp)
+    gcase "$1" k01 Edit "$r" "SPECS/LOGIN.SPEC"
+    gcase "$1" k02 Edit "$r" "$(winpath "$r/specs/login.spec")"
+    # 9: spec tìm theo thư mục của file
+    gcase "$1" s01 Edit "$OUT" "$(winpath "$r/specs/login.spec")"
+    gcase "$1" s02 Edit "$r" "$(winpath "$VN/specs/login.spec")"
+    # 14: JSON lỗi; done_at rỗng + [CURRENT] vẫn là chưa hoàn thành
+    gcase "$1" j01 RAW "$r" '{bad'
+    gcase "$1" j02 Edit "$SP" "specs/login.spec"
+    # 15: JSON hỏng không được làm treo hook (timeout → exit 124) — phải chặn nhanh
+    graw "$1" j03 '{"tool_name":"Edit",}'
+    graw "$1" j04 '{"a": x}'
+    graw "$1" j05 '// c
+{}'
+    # Chiều ngược lại: không chặn nhầm
+    gcase "$1" a01 Bash "$r" "grep -E \"a|b\" $A"
+    gcase "$1" a02 Bash "$r" "awk '\$2 > 0' $A"
+    gcase "$1" a03 Bash "$r" "npx markdownlint $A"
+    gcase "$1" a04 Bash "$r" "cat \"$(mpath "$SP/$A")\""
+    gcase "$1" a05 Bash "$r" "rm -rf src/x node_modules"
+    gcase "$1" a06 Bash "$r" "cd src && rm -rf build"
+    gcase "$1" a07 Bash "$r" "cat > notes.txt <<'EOF'
+rm -rf docs/features/login
+EOF"
+    gcase "$1" a08 Bash "$r" "sed -n 1,5p $A"
+    gcase "$1" a09 Bash "$r" "git diff docs/features/login"
+    gcase "$1" a10 Bash "$r" 'echo x > "$TMPDIR/a.txt"'
+    gcase "$1" a11 Bash "$r" 'for f in docs/features/login/*.md; do echo $f; done'
+    gcase "$1" a12 PowerShell "$r" "Get-ChildItem docs\\features\\login | Select-Object Name"
+    gcase "$1" a13 Edit "$r" "$(winpath "$SP/docs/features/login/tasks.md")"
+    gcase "$1" a14 Bash "$r" "cp docs/features/login/tasks.md /tmp/x.md && git log -- docs/features/login"
+    gcase "$1" a15 Bash "$r" "npx gauge run specs/login.spec > reports/run.log 2>&1"
+}
+step guard_paths s_guard_paths
+for e in p01 p02 p03 p05 p06 v01 v02 x01 x02 x03 t01 c01 c02 d01 d02 d03 d04 d05 d06 d07 d08 d09 d10 d11 d12 d13 d14 \
+    w01 w02 w03 w04 w05 w06 w07 w08 k01 k02 s01 s02 j01 j02 j03 j04 j05; do expect guard_paths "$e exit=2"; done
+expect guard_paths "j03 exit=2 json"; expect guard_paths "j04 exit=2 json"; expect guard_paths "j05 exit=2 json"
+for e in c03 a01 a02 a03 a04 a05 a06 a07 a08 a09 a10 a11 a12 a13 a14 a15; do expect guard_paths "$e exit=0"; done
+expect guard_paths "d08 exit=2 dir"
+expect guard_paths "d05 exit=2 glob"
+expect guard_paths "j01 exit=2 json"
+
 section agents
 # ---------- agents-sync: nguồn skills/sj96-workflow-setup/agents → skills/sj96-workflow-setup/generated/cursor + skills/sj96-workflow-setup/generated/codex ----------
 write_agent() {  # $1 = root, $2 = tên, $3 = model, $4 = description
@@ -1514,11 +2136,15 @@ agent.c-def.read = x
 agent.c-def.write = @approved
 agent.bad-model.read = x
 agent.bad-model.write = nope
+agent.d-esc.read = x
+agent.d-esc.write = x
 ' > "$r/skills/sj96-work-pipeline/scope.conf"
     printf '# c\ncursor.strong = strong-id[effort=high]\ncursor.default = inherit\ncursor.fast =\ncodex.strong.model = gpt-x\ncodex.strong.effort = high\ncodex.fast.effort = low\n' > "$r/skills/sj96-workflow-setup/agents/models.conf"
     write_agent "$r" b-strong opus 'Phân tích "sâu" C:\path'
     write_agent "$r" a-fast sonnet 'Chạy lệnh nhanh'
     write_agent "$r" c-def inherit 'Mặc định'
+    # Dấu \ trong description: dash (sh của Ubuntu) diễn giải \t \n \c \\ nếu in bằng echo → phải ra giống bản ps từng byte.
+    write_agent "$r" d-esc haiku 'C:\temp\new và \\share \c "q" 50%'
     printf '
 <!-- scope:begin cũ -->
 ## Phạm vi cũ
@@ -1527,10 +2153,12 @@ agent.bad-model.write = nope
 ' >> "$r/skills/sj96-workflow-setup/agents/c-def.md"
     printf '# Sinh bởi agents-sync từ skills/sj96-workflow-setup/agents/old.md\n' > "$r/skills/sj96-workflow-setup/generated/codex/old.toml"
     printf 'name = "tay"\n' > "$r/skills/sj96-workflow-setup/generated/codex/tay.toml"
+    command -v dash > /dev/null 2>&1 && SH=dash   # có dash thì chạy bản sh bằng dash (như /bin/sh của Ubuntu)
     echo "== check trước"; run "$1" agents-sync --root "$r" --check; echo "exit=$?"
     echo "== sync"; run "$1" agents-sync --root "$r"; echo "exit=$?"
     echo "== check sau"; run "$1" agents-sync --root "$r" --check; echo "exit=$?"
-    for g in skills/sj96-workflow-setup/agents/c-def.md skills/sj96-workflow-setup/generated/cursor/a-fast.md skills/sj96-workflow-setup/generated/cursor/b-strong.md skills/sj96-workflow-setup/generated/codex/b-strong.toml skills/sj96-workflow-setup/generated/codex/c-def.toml; do
+    for g in skills/sj96-workflow-setup/agents/c-def.md skills/sj96-workflow-setup/generated/cursor/a-fast.md skills/sj96-workflow-setup/generated/cursor/b-strong.md skills/sj96-workflow-setup/generated/codex/b-strong.toml skills/sj96-workflow-setup/generated/codex/c-def.toml \
+        skills/sj96-workflow-setup/generated/cursor/d-esc.md skills/sj96-workflow-setup/generated/codex/d-esc.toml skills/sj96-workflow-setup/generated/opencode/d-esc.md skills/sj96-workflow-setup/generated/copilot/d-esc.agent.md; do
         echo "== $g"; od -c "$r/$g" | sed 's/^[0-9]* *//' | tr -s ' '
     done
     echo "old=$(grep -c 'Phạm vi cũ' "$r/skills/sj96-workflow-setup/agents/c-def.md") begin=$(grep -c 'scope:begin' "$r/skills/sj96-workflow-setup/agents/c-def.md")"
@@ -1559,6 +2187,59 @@ expect agents "STALE skills/sj96-workflow-setup/agents/c-def.md"
 expect agents "WRITE skills/sj96-workflow-setup/agents/c-def.md"
 expect agents "old=0 begin=1"
 expect agents "RESULT: FAIL (11 lỗi, chưa ghi gì)"
+
+# Lỗi đã gặp: description mở đầu bằng ký tự đặc biệt YAML (# ? , & * ! | > % @ ` [ {) hoặc có ':' cuối lọt qua kiểm
+# → YAML của nguồn/bản sinh hỏng; description nhiều dòng (plain scalar có dòng nối thụt lề) bị cắt im lặng; agents-sync.sh
+# in dữ liệu bằng echo (dash diễn giải \t \n \c \\). Bản sinh cho cursor/opencode/copilot ghi description trong nháy kép.
+s_agents_desc() {
+    r="$2/ad"; A="$r/skills/sj96-workflow-setup/agents"
+    mkdir -p "$A" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-work-pipeline"
+    touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
+    printf 'zone.x = x/**\n' > "$r/skills/sj96-work-pipeline/scope.conf"
+    n=0
+    for d in '#x' '? x' 'a:' ', x' '&a' '*a' '!a' '|a' '>a' '%a' '@a' '`a' '[a' '{a' 'a: b' 'a #b' "'a" '"a' '- a' ']a' '}a'; do
+        n=$((n + 1)); write_agent "$r" "e$n" sonnet "$d"
+        printf 'agent.e%s.read = x\nagent.e%s.write = x\n' "$n" "$n" >> "$r/skills/sj96-work-pipeline/scope.conf"
+    done
+    printf 'agent.m1.read = x\nagent.m1.write = x\nagent.ok.read = x\nagent.ok.write = x\n' >> "$r/skills/sj96-work-pipeline/scope.conf"
+    run "$1" agents-sync --root "$r"; echo "exit=$?"
+    rm -f "$A"/e*.md
+    write_agent "$r" ok sonnet 'Mô tả (a, b) — c/d, 50% @x:y#z'
+    write_agent "$r" m1 sonnet 'Dòng một'
+    awk '/^description:/ { print; print "  dòng hai,"; print "    dòng ba (c)"; next } 1' "$A/m1.md" > "$A/m1.tmp" && mv "$A/m1.tmp" "$A/m1.md"
+    run "$1" agents-sync --root "$r"; echo "exit=$?"
+    for g in cursor/m1.md opencode/m1.md copilot/m1.agent.md codex/m1.toml cursor/ok.md codex/ok.toml; do
+        echo "$g: $(grep '^description' "$r/skills/sj96-workflow-setup/generated/$g")"
+    done
+    # agents-sync.sh không được in dữ liệu bằng echo (dash diễn giải dấu \) — dùng printf '%s\n'.
+    echo "echo-data=$(grep -c 'echo[^|]*\$' "$SCRIPTS/agents-sync.sh")"
+}
+step agents_desc s_agents_desc
+n=0
+for d in '#x' '? x' 'a:' ', x' '&a' '*a' '!a' '|a' '>a' '%a' '@a' '`a' '[a' '{a' 'a: b' 'a #b' "'a" '"a' '- a' ']a' '}a'; do
+    n=$((n + 1)); expect agents_desc "ERROR skills/sj96-workflow-setup/agents/e$n.md: description"
+done
+expect agents_desc "RESULT: FAIL (21 lỗi, chưa ghi gì)"
+expect agents_desc 'cursor/m1.md: description: "Dòng một dòng hai, dòng ba (c)"'
+expect agents_desc 'opencode/m1.md: description: "Dòng một dòng hai, dòng ba (c)"'
+expect agents_desc 'copilot/m1.agent.md: description: "Dòng một dòng hai, dòng ba (c)"'
+expect agents_desc 'codex/m1.toml: description = "Dòng một dòng hai, dòng ba (c)"'
+expect agents_desc 'cursor/ok.md: description: "Mô tả (a, b) — c/d, 50% @x:y#z"'
+expect agents_desc "echo-data=0"
+
+# Lỗi đã gặp (bản ps): đường dẫn repo có [ ] → Test-Path/Get-ChildItem hiểu là wildcard → "Không có ...".
+s_agents_bracket() {
+    r="$2/b[1] x"; mkdir -p "$r/skills/sj96-workflow-setup/agents" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-work-pipeline"
+    touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
+    printf 'zone.x = x/**\nagent.a1.read = x\nagent.a1.write = x\n' > "$r/skills/sj96-work-pipeline/scope.conf"
+    write_agent "$r" a1 sonnet 'Một agent'
+    run "$1" agents-sync --root "$r"; echo "exit=$?"
+    run "$1" agents-sync --root "$r" --check; echo "exit=$?"
+    ls "$r/skills/sj96-workflow-setup/generated/cursor"
+}
+step agents_bracket s_agents_bracket
+expect agents_bracket "WRITE skills/sj96-workflow-setup/generated/cursor/a1.md"
+expect agents_bracket "RESULT: PASS (0 file thay đổi)"
 
 # ---------- cài hook (HOME giả) ----------
 section install
@@ -1590,6 +2271,92 @@ step install_targets s_install_targets
 expect install_targets "[xyz] bỏ qua: target không hợp lệ"
 expect install_targets "[claude] hooked"
 expect_not install_targets ".cursor"
+
+jcmd() {  # $1 = file JSON → một dòng, bỏ khoảng trắng; lệnh hook của bộ skill (sh vs powershell khác nhau) → <CMD>
+    tr -d '\r\n' < "$1" | sed -e 's/"command": *"[^,}]*scripts[/\\]*guard-acceptance[^,}]*"/"command":"<CMD>"/g' \
+        -e 's/"command": *"[^,}]*scripts[/\\]*update-check[^,}]*"/"command":"<CMD>"/g' | tr -d ' '
+}
+jcase() {  # $1 = impl, $2 = HOME giả, $3 = script, $4 = tên case, $5 = nội dung settings.json (nguyên văn), $6 = mode
+    jf="$2/.claude/settings.json"; mkdir -p "$2/.claude"; rm -f "$jf" "$jf.bak"
+    printf '%s' "$5" > "$jf"; cp "$jf" "$2/before"   # nguyên văn: printf của bash/dash hiểu \\ khác nhau
+    o=$(GUARD_HOME=$(winpath "$2") run "$1" "$3" "${6:---install}" --targets claude 2>&1); c=$?
+    e=$(printf '%s\n' "$o" | tr -d '\r' | grep '^ERROR' | head -n 1)
+    case $o in *hooked*) hk=1 ;; *) hk=0 ;; esac
+    if cmp -s "$jf" "$2/before"; then st="file=giữ-nguyên"; else st="json=$(jcmd "$jf")"; fi
+    echo "$4: exit=$c hooked=$hk $st $e"
+}
+# Lỗi đã gặp: JSON cấu hình mà bộ đọc không hiểu → file của user bị ghi rỗng/hỏng/mất khoá (bản ps: ConvertFrom-Json
+# của PS 5.1 không đọc được khoá chỉ khác hoa/thường, khoá rỗng → ghi file rỗng; bản sh: BOM làm mất mọi khoá,
+# comment/dấu phẩy thừa → ghi JSON hỏng, file rỗng → ghi "{}" không hook mà vẫn báo hooked).
+# Phải: JSON hợp lệ → giữ mọi khoá + cài hook; không hợp lệ → không ghi, dòng ERROR, exit ≠ 0, không "hooked".
+s_install_json() {
+    h="$2/jhome"; G=guard-acceptance
+    jcase "$1" "$h" $G case-keys '{"env": {"Path": "a", "PATH": "b"}}'
+    jcase "$1" "$h" $G empty-key '{"": 1, "a": {"": []}}'
+    jcase "$1" "$h" $G bom "$(printf '\357\273\277'){\"model\": \"x\"}"
+    jcase "$1" "$h" $G empty ''
+    jcase "$1" "$h" $G spaces "$(printf '  \n\n ')"
+    jcase "$1" "$h" $G escapes '{"s": "t\t q\" b\\ \u00e9 \ud83d\ude00 \/ \b \u001f", "n": -1.5e+3, "o": {}, "a": [], "l": [true, false, null, 0]}'
+    jcase "$1" "$h" $G comment "$(printf '{\n  // ghi chú\n  "a": 1\n}')"
+    jcase "$1" "$h" $G trailing-comma '{"a": [1, 2,],}'
+    jcase "$1" "$h" $G root-array '[]'
+    jcase "$1" "$h" $G hooks-array '{"hooks": []}'
+    jcase "$1" "$h" $G event-object '{"hooks": {"PreToolUse": {}}}'
+    jcase "$1" "$h" $G dup-key '{"a": 1, "a": 2}'
+    jcase "$1" "$h" $G truncated '{"a": [1'
+    jcase "$1" "$h" $G garbage '{"a": tru}'
+    jcase "$1" "$h" $G uninstall-bad '{"a": 1,}' --uninstall
+    # .bak: sao lưu bản ngay trước mỗi lần ghi đè (không ghi khi nội dung không đổi → .bak không bị ghi đè vô ích)
+    jf="$h/.claude/settings.json"; rm -f "$jf" "$jf.bak"; printf '{"a": 1}' > "$jf"
+    GUARD_HOME=$(winpath "$h") run "$1" $G --install --targets claude > /dev/null
+    echo "bak1=$(jcmd "$jf.bak")"
+    GUARD_HOME=$(winpath "$h") run "$1" $G --install --targets claude > /dev/null
+    echo "bak2=$(jcmd "$jf.bak")"
+    GUARD_HOME=$(winpath "$h") run "$1" $G --uninstall --targets claude > /dev/null
+    echo "bak3=$(jcmd "$jf.bak") now=$(jcmd "$jf")"
+}
+step install_json s_install_json
+expect install_json 'case-keys: exit=0 hooked=1 json={"env":{"Path":"a","PATH":"b"},"hooks":{"PreToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell","hooks":[{"type":"command","command":"<CMD>"}]}]}}'
+expect install_json 'empty-key: exit=0 hooked=1 json={"":1,"a":{"":[]},"hooks":{"PreToolUse":[{'
+expect install_json 'bom: exit=0 hooked=1 json={"model":"x","hooks":{"PreToolUse":[{'
+expect install_json 'empty: exit=0 hooked=1 json={"hooks":{"PreToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell","hooks":[{"type":"command","command":"<CMD>"}]}]}}'
+expect install_json 'spaces: exit=0 hooked=1 json={"hooks":{"PreToolUse":[{'
+# norm() đổi \ → / trước khi so: chuỗi ghi ra "t\tq\"b\\é😀/\b\u001f" thành chuỗi dưới đây.
+expect install_json 'escapes: exit=0 hooked=1 json={"s":"t/tq/"b//é😀//b/u001f","n":-1.5e+3,"o":{},"a":[],"l":[true,false,null,0],"hooks":{'
+expect install_json 'comment: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/jhome/.claude/settings.json: dòng 2: JSON không hợp lệ — không ghi gì; sửa file rồi chạy lại'
+expect install_json 'trailing-comma: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/jhome/.claude/settings.json: dòng 1: JSON không hợp lệ'
+expect install_json 'root-array: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/jhome/.claude/settings.json: gốc không phải object {...}'
+expect install_json 'hooks-array: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/jhome/.claude/settings.json: "hooks" không phải object'
+expect install_json 'event-object: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/jhome/.claude/settings.json: "hooks"."PreToolUse" không phải mảng'
+expect install_json 'dup-key: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/jhome/.claude/settings.json: dòng 1: khoá "a" bị trùng'
+expect install_json 'truncated: exit=1 hooked=0 file=giữ-nguyên ERROR [claude]'
+expect install_json 'garbage: exit=1 hooked=0 file=giữ-nguyên ERROR [claude]'
+expect install_json 'uninstall-bad: exit=1 hooked=0 file=giữ-nguyên ERROR [claude]'
+expect install_json 'bak1={"a":1}'
+expect install_json 'bak2={"a":1}'
+expect install_json 'bak3={"a":1,"hooks":{"PreToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell","hooks":[{"type":"command","command":"<CMD>"}]}]}} now={"a":1}'
+
+# Lỗi đã gặp: gỡ/cài lại xoá cả nhóm hook của user chỉ vì có chuỗi "guard-acceptance" ở đâu đó trong nhóm.
+# Phải: chỉ nhận lệnh trỏ tới script guard-acceptance.sh|.ps1 của bộ skill (theo đường dẫn), chỉ xoá đúng hook đó
+# trong nhóm; gỡ xong không để lại mảng/khoá "hooks" rỗng, không để lại ~/.codex/hooks.json do mình tạo.
+s_install_ours() {
+    h="$2/ohome"; mkdir -p "$h/.claude"; f="$h/.claude/settings.json"
+    printf '%s' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo guard-acceptance khac"}, {"type": "command", "command": "sh \"/x/sj96-work-pipeline/scripts/guard-acceptance.sh\" --client claude"}]}, {"matcher": "Edit", "hooks": [{"type": "command", "command": "sh /u/my-guard-acceptance.sh"}]}]}}' > "$f"
+    GUARD_HOME=$(winpath "$h") run "$1" guard-acceptance --install --targets claude,codex > /dev/null
+    echo "install=$(jcmd "$f")"
+    GUARD_HOME=$(winpath "$h") run "$1" guard-acceptance --uninstall --targets claude,codex > /dev/null
+    echo "uninstall=$(jcmd "$f")"
+    echo "codex=[$(ls -A "$h/.codex" 2>/dev/null | tr '\n' ' ')]"
+    printf '{"model": "x"}' > "$f"
+    GUARD_HOME=$(winpath "$h") run "$1" guard-acceptance --install --targets claude > /dev/null
+    GUARD_HOME=$(winpath "$h") run "$1" guard-acceptance --uninstall --targets claude > /dev/null
+    echo "clean=$(jcmd "$f")"
+}
+step install_ours s_install_ours
+expect install_ours 'install={"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echoguard-acceptancekhac"}]},{"matcher":"Edit","hooks":[{"type":"command","command":"sh/u/my-guard-acceptance.sh"}]},{"matcher":"Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell","hooks":[{"type":"command","command":"<CMD>"}]}]}}'
+expect install_ours 'uninstall={"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echoguard-acceptancekhac"}]},{"matcher":"Edit","hooks":[{"type":"command","command":"sh/u/my-guard-acceptance.sh"}]}]}}'
+expect install_ours 'codex=[]'
+expect install_ours 'clean={"model":"x"}'
 
 
 # ---------- update-check: báo bản mới (hook SessionStart) ----------
@@ -1632,10 +2399,383 @@ expect update_hook "[cursor] bỏ qua: Cursor không có hook đầu phiên"
 expect update_hook '"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echokhac"}]},{"matcher":"startup","hooks":[{"type":"command","command":"<UC>"}]}]'
 expect update_hook '"model":"opus"'
 
+# Lỗi đã gặp (như install_json): settings.json không đọc được → bị ghi rỗng/hỏng; BOM → mất khoá; rỗng → không hook.
+s_update_json() {
+    h="$2/ujhome"; U=update-check
+    jcase "$1" "$h" $U case-keys '{"env": {"Path": "a", "PATH": "b"}}'
+    jcase "$1" "$h" $U bom "$(printf '\357\273\277'){\"model\": \"x\"}"
+    jcase "$1" "$h" $U empty ''
+    jcase "$1" "$h" $U comment "$(printf '{\n  /* c */ "a": 1\n}')"
+    jcase "$1" "$h" $U trailing-comma '{"a": 1,}'
+    jcase "$1" "$h" $U uninstall-bad '{"a": 1,}' --uninstall
+}
+step update_json s_update_json
+expect update_json 'case-keys: exit=0 hooked=1 json={"env":{"Path":"a","PATH":"b"},"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"<CMD>"}]}]}}'
+expect update_json 'bom: exit=0 hooked=1 json={"model":"x","hooks":{"SessionStart":[{'
+expect update_json 'empty: exit=0 hooked=1 json={"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"<CMD>"}]}]}}'
+expect update_json 'comment: exit=1 hooked=0 file=giữ-nguyên ERROR [claude] <ROOT>/ujhome/.claude/settings.json: dòng 2: JSON không hợp lệ'
+expect update_json 'trailing-comma: exit=1 hooked=0 file=giữ-nguyên ERROR [claude]'
+expect update_json 'uninstall-bad: exit=1 hooked=0 file=giữ-nguyên ERROR [claude]'
+
+# Lỗi đã gặp: gỡ xoá cả nhóm hook của user có chuỗi "update-check"; gỡ còn để lại "SessionStart": [] và
+# ~/.codex/hooks.json do mình tạo.
+s_update_ours() {
+    h="$2/uohome"; mkdir -p "$h/.claude"; f="$h/.claude/settings.json"
+    printf '%s' '{"hooks": {"SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "echo update-check khac"}, {"type": "command", "command": "sh \"/x/sj96-workflow-setup/scripts/update-check.sh\""}]}]}}' > "$f"
+    GUARD_HOME=$(winpath "$h") run "$1" update-check --install --targets claude,codex > /dev/null
+    echo "install=$(jcmd "$f")"
+    GUARD_HOME=$(winpath "$h") run "$1" update-check --uninstall --targets claude,codex > /dev/null
+    echo "uninstall=$(jcmd "$f")"
+    echo "codex=[$(ls -A "$h/.codex" 2>/dev/null | tr '\n' ' ')]"
+}
+step update_ours s_update_ours
+expect update_ours 'install={"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echoupdate-checkkhac"}]},{"matcher":"startup","hooks":[{"type":"command","command":"<CMD>"}]}]}}'
+expect update_ours 'uninstall={"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echoupdate-checkkhac"}]}]}}'
+expect update_ours 'codex=[]'
+
+# Lỗi đã gặp: VERSION có UTF-8 BOM → bản sh coi phiên bản không hợp lệ, im lặng (bản ps vẫn báo).
+s_update_bom() {
+    d="$2/ucb/sj96-workflow-setup"; mkdir -p "$d/scripts"
+    cp "$HERE/../../sj96-workflow-setup/scripts/update-check.sh" "$HERE/../../sj96-workflow-setup/scripts/update-check.ps1" "$d/scripts/"
+    cp "$HERE/../../sj96-workflow-setup/source.conf" "$d/"
+    printf '\357\273\2770.0.1\r\n' > "$d/VERSION"; printf '\357\273\2779.9.9\n' > "$2/ucb/remote"
+    if [ "$1" = sh ]; then AGENT_SKILLS_VERSION_URL="$2/ucb/remote" AGENT_SKILLS_CACHE="$2/ucb/cache" ${SH:-sh} "$d/scripts/update-check.sh" --force
+    else AGENT_SKILLS_VERSION_URL=$(winpath "$2/ucb/remote") AGENT_SKILLS_CACHE=$(winpath "$2/ucb/cache") "$PS" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$d/scripts/update-check.ps1")" --force; fi
+    echo "exit=$?"
+}
+step update_bom s_update_bom
+expect update_bom "[agent-skills] Có bản mới 9.9.9 (đang dùng 0.0.1)"
+
+# ---------- 15 pipeline mới (hợp đồng pipeline): Pipeline ở mục 2, review bắt buộc, mức ảnh hưởng bắt buộc,
+# slug ↔ tiền tố (hai chiều), prod-runs.md, verify --stage report cho việc loại B. Mỗi hồ sơ một slug riêng; output
+# mỗi lần chạy gắn tiền tố "<slug> " để kỳ vọng chỉ khớp đúng hồ sơ.
+pipes_a() { printf '%s\n' 'dep-:Nâng cấp' 'mig-:Migration' 'ops-:Hạ tầng' 'rm-:Gỡ tính năng' 'perf-:Hiệu năng' 'data-:Sửa dữ liệu' 'ui-:UI từ thiết kế' 'ux-:Thiết kế UI/UX'; }
+pipes_b() { printf '%s\n' 'inc-:Sự cố' 'rel-:Release' 'req-:Phân tích' 'rv-:Review' 'run-:Kiểm thử' 'sec-:Audit bảo mật' 'plan-:Lập kế hoạch'; }
+pw_add() { printf '| W9 | x | x | `%s` | 1 | — | analyst | — | Đang làm | — |\n' "$2" >> "$1/docs/work-plan.md"; }   # $1 = root, $2 = slug
+pv() {  # $1 = impl, $2 = root, $3 = slug, $4 = stage → output verify, mỗi dòng gắn "<slug> "
+    run "$1" pipeline-check verify "$2/docs/features/$3" --stage "$4" < /dev/null 2>&1 | sed "s|^|$3 |"
+}
+pa_mk() {  # $1 = root, $2 = slug, $3 = Pipeline, $4 = impact|noimpact — hồ sơ loại A như login (đủ review), Pipeline $3
+    d="$1/docs/features/$2"; mkdir -p "$d"; write_valid "$d"
+    : > "$d/sys.md"
+    [ "$4" = impact ] && printf '%s\n' '### Mức độ ảnh hưởng hệ thống' '| Khía cạnh | Mức | Căn cứ (bằng chứng) |' '|---|---|---|' \
+        '| Phạm vi hệ thống | Trung bình | 2 module |' '| Người dùng | Thấp | ít người |' '| Dữ liệu | Thấp | không đổi schema |' \
+        '| Tiền / bảo mật | Thấp | không chạm |' '| Tương thích | Thấp | không đổi API |' '| Hiệu năng | Thấp | như cũ |' '| Vận hành & rollback | Thấp | revert |' \
+        '- **Mức tổng:** Trung bình' > "$d/sys.md"
+    awk -v F="$d/sys.md" -v P="$3" '/^## 8\. Output/ { while ((getline l < F) > 0) print l } /^- \*\*Pipeline:\*\*/ { print "- **Pipeline:** " P; next } { print }' "$d/analysis.md" > "$d/a.tmp" && cat "$d/a.tmp" > "$d/analysis.md"
+    rm -f "$d/a.tmp" "$d/sys.md"; touch "$d"/reviews/*.md; touch "$d/reviews/reviewer-plan.md"
+    pw_add "$1" "$2"
+}
+pa_sed() {  # $1 = hồ sơ, $2 = file, còn lại = tham số sed; rồi làm mới reviewer-plan
+    d=$1; f=$2; shift 2; sed "$@" "$d/$f" > "$d/x.tmp" && cat "$d/x.tmp" > "$d/$f"; rm -f "$d/x.tmp"; touch "$d/reviews/reviewer-plan.md"
+}
+pb_report() {  # $1 = Pipeline loại B → report.md hợp lệ
+    case $1 in
+        "Sự cố") cat <<'EOF'
+# Báo cáo sự cố
+## Tóm tắt
+Đăng nhập lỗi 20 phút.
+## Ảnh hưởng
+5% người dùng không đăng nhập được.
+## Timeline
+| Thời điểm | Sự kiện |
+|---|---|
+| 10:00 | cảnh báo lỗi 5xx |
+## Root cause
+Chứng chỉ TLS của auth hết hạn.
+## Giảm nhẹ
+Gia hạn chứng chỉ lúc 10:20.
+## Action items
+| # | Hạng mục | Người làm | Hạn |
+|---|---|---|---|
+| 1 | Tự động gia hạn chứng chỉ | ops | 2026-12-10 |
+EOF
+        ;;
+        Release) cat <<'EOF'
+# Release v1.2
+## Phạm vi
+login OTP
+## Regression
+run-v12: 120/120 PASS
+## Go/No-go
+Go — user đồng ý 2026-12-01
+## Triển khai
+canary 10% rồi 100%
+## Theo dõi sau triển khai
+error rate dưới 0.1% trong 24 giờ
+## Rollback
+revert về tag v1.1
+EOF
+        ;;
+        Review) cat <<'EOF'
+# Review module login
+## Phạm vi review
+src/features/login
+## Phát hiện
+| # | Mức | Vị trí | Phát hiện |
+|---|---|---|---|
+| 1 | S3 | auth.ts:10 | tên biến khó đọc |
+## Kết luận
+- **Kết luận:** ĐẠT
+EOF
+        ;;
+        "Kiểm thử") cat <<'EOF'
+# Kiểm thử build 123
+## Build và môi trường
+build 123, staging
+## Phạm vi
+login
+## Kết quả
+| Nhóm | PASS | FAIL | BLOCKED |
+|---|---|---|---|
+| login | 10 | 0 | 0 |
+## Lỗi
+Không có
+## Đề xuất go/no-go
+Go
+EOF
+        ;;
+        "Audit bảo mật") cat <<'EOF'
+# Audit bảo mật
+## Phạm vi
+repo app
+## Phương pháp
+gitleaks, npm audit
+## Phát hiện
+| # | Mức | Phát hiện |
+|---|---|---|
+| 1 | S2 | lodash có CVE |
+## Kết luận
+Nâng lodash trước release
+EOF
+        ;;
+        "Lập kế hoạch") cat <<'EOF'
+# Kế hoạch quý
+## Hạng mục
+| # | Hạng mục |
+|---|---|
+| 1 | login OTP |
+## Ước lượng
+| Hạng mục | Ước lượng | Căn cứ |
+|---|---|---|
+| login OTP | 3 ngày | feature tương tự mất 2.5 ngày |
+## Phụ thuộc
+API OTP của backend
+## Rủi ro
+SMS gateway chậm
+EOF
+        ;;
+    esac
+}
+pb_prodruns() { printf '%s\n' '| Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát |' '|---|---|---|---|---|---|' \
+    '| 1 | prod | `deploy.sh v1.2` | user duyệt 2026-12-01: "ok deploy v1.2" | thành công | smoke 10/10 |'; }
+pb_mk() {  # $1 = root, $2 = slug, $3 = Pipeline loại B — analysis mục 1–3 (Phân tích: đầy đủ), report.md, reviewer-done, kế hoạch tổng
+    d="$1/docs/features/$2"; mkdir -p "$d"
+    if [ "$3" = "Phân tích" ]; then
+        write_valid "$d"; chmod u+w "$d"/*.md; rm -rf "$d/reviews" "$d/acceptance.md" "$d/tasks.md"
+        sed 's/^- \*\*Pipeline:\*\* Feature.*$/- **Pipeline:** Phân tích/' "$d/analysis.md" > "$d/a.tmp" && cat "$d/a.tmp" > "$d/analysis.md"; rm -f "$d/a.tmp"
+    else
+        printf '# %s — Phân tích\n## 1. Mục tiêu\n- Ra quyết định từ báo cáo\n## 2. Phạm vi\n- **Pipeline:** %s\n## 3. Góc nhìn người dùng\n- **Người đọc:** PO, tech lead — quyết định việc tiếp theo\n' "$2" "$3" > "$d/analysis.md"
+        pb_report "$3" > "$d/report.md"
+    fi
+    [ "$3" = Release ] && pb_prodruns > "$d/prod-runs.md"
+    mkdir -p "$d/reviews"
+    printf '# Review — reviewer-done\n- **Kết luận:** ĐẠT\n## Phát hiện\n| # | Mức | Vị trí | Phát hiện | Đề xuất | Trạng thái |\n|---|---|---|---|---|---|\n' > "$d/reviews/reviewer-done.md"
+    pw_add "$1" "$2"
+}
+pb_sed() {  # $1 = hồ sơ, $2 = file, còn lại = tham số sed; rồi làm mới reviewer-done
+    d=$1; f=$2; shift 2; sed "$@" "$d/$f" > "$d/x.tmp" && cat "$d/x.tmp" > "$d/$f"; rm -f "$d/x.tmp"; touch "$d/reviews/reviewer-done.md"
+}
+setup_pipes() { for impl in $IMPLS; do write_workplan "$T/$impl"; done; }
+
+section pipes setup_pipes
+s_pipes_accept() {  # mỗi Pipeline loại A mới được chấp nhận ở mục 2: hồ sơ đủ review + mức ảnh hưởng → plan PASS
+    pipes_a > "$T/pipes.list"
+    while IFS=: read -r pp_pre pp_name; do pa_mk "$2" "${pp_pre}ok" "$pp_name" impact; pv "$1" "$2" "${pp_pre}ok" plan; done < "$T/pipes.list"
+}
+step pipes_accept s_pipes_accept
+for pp in dep- mig- ops- rm- perf- data- ui- ux-; do expect pipes_accept "${pp}ok RESULT: PASS"; done
+expect_not pipes_accept "không hợp lệ"
+
+s_pipes_reviews() {  # review bắt buộc theo loại (bỏ hết review chuyên gia, Đổi UI/UX: Không để tách luật chung)
+    pipes_a > "$T/pipes.list"
+    while IFS=: read -r pp_pre pp_name; do
+        pa_mk "$2" "${pp_pre}rv" "$pp_name" impact; d="$2/docs/features/${pp_pre}rv"
+        for r in solution-architect tech-lead qc-manager ui-ux-engineer technical-consultant; do rm -f "$d/reviews/$r.md"; done
+        pa_sed "$d" analysis.md 's/^- \*\*Đổi UI\/UX:\*\* Có.*$/- **Đổi UI\/UX:** Không/'
+        pv "$1" "$2" "${pp_pre}rv" plan
+    done < "$T/pipes.list"
+    # Nâng cấp mức ảnh hưởng Cao → thêm solution-architect
+    pa_mk "$2" dep-cao "Nâng cấp" impact; d="$2/docs/features/dep-cao"; rm -f "$d/reviews/solution-architect.md"
+    pa_sed "$d" analysis.md -e 's/^| Phạm vi hệ thống | Trung bình |/| Phạm vi hệ thống | Cao |/' -e 's/^- \*\*Mức tổng:\*\* Trung bình/- **Mức tổng:** Cao\n- **Biện pháp:** canary 10%, rollback đã thử/'
+    pv "$1" "$2" dep-cao plan
+}
+step pipes_reviews s_pipes_reviews
+expect pipes_reviews "dep-rv reviews/tech-lead.md: thiếu review của tech-lead (Pipeline Nâng cấp)"
+expect pipes_reviews "dep-rv reviews/qc-manager.md: thiếu review của qc-manager (Pipeline Nâng cấp)"
+expect pipes_reviews "dep-rv reviews/technical-consultant.md: thiếu review của technical-consultant (Pipeline Nâng cấp)"
+expect_not pipes_reviews "dep-rv reviews/solution-architect.md"
+expect pipes_reviews "dep-cao reviews/solution-architect.md: thiếu review của solution-architect (mức ảnh hưởng Cao)"
+expect pipes_reviews "dep-cao RESULT: FAIL (1 lỗi)"
+for r in solution-architect tech-lead qc-manager; do
+    expect pipes_reviews "mig-rv reviews/$r.md: thiếu review của $r (Pipeline Migration)"
+    expect pipes_reviews "rm-rv reviews/$r.md: thiếu review của $r (Pipeline Gỡ tính năng)"
+    expect pipes_reviews "perf-rv reviews/$r.md: thiếu review của $r (Pipeline Hiệu năng)"
+done
+expect pipes_reviews "ops-rv reviews/tech-lead.md: thiếu review của tech-lead (Pipeline Hạ tầng)"
+expect pipes_reviews "ops-rv reviews/solution-architect.md: thiếu review của solution-architect (Pipeline Hạ tầng)"
+expect_not pipes_reviews "ops-rv reviews/qc-manager.md"
+expect pipes_reviews "data-rv reviews/tech-lead.md: thiếu review của tech-lead (Pipeline Sửa dữ liệu)"
+expect pipes_reviews "data-rv reviews/qc-manager.md: thiếu review của qc-manager (Pipeline Sửa dữ liệu)"
+expect_not pipes_reviews "data-rv reviews/solution-architect.md"
+for r in ui-ux-engineer tech-lead qc-manager; do expect pipes_reviews "ui-rv reviews/$r.md: thiếu review của $r (Pipeline UI từ thiết kế)"; done
+expect pipes_reviews "ux-rv reviews/ui-ux-engineer.md: thiếu review của ui-ux-engineer (Pipeline Thiết kế UI/UX)"
+expect_not pipes_reviews "ux-rv reviews/tech-lead.md"
+expect_not pipes_reviews "ux-rv reviews/qc-manager.md"
+
+s_pipes_impact() {  # mức ảnh hưởng hệ thống bắt buộc: Nâng cấp, Migration, Hạ tầng, Gỡ tính năng, Sửa dữ liệu
+    pipes_a > "$T/pipes.list"
+    while IFS=: read -r pp_pre pp_name; do pa_mk "$2" "${pp_pre}im" "$pp_name" noimpact; pv "$1" "$2" "${pp_pre}im" plan; done < "$T/pipes.list"
+}
+step pipes_impact s_pipes_impact
+for pp in 'dep-:Nâng cấp' 'mig-:Migration' 'ops-:Hạ tầng' 'rm-:Gỡ tính năng' 'data-:Sửa dữ liệu'; do
+    expect pipes_impact "${pp%%:*}im analysis.md: thiếu mục '### Mức độ ảnh hưởng hệ thống' (bắt buộc cho Pipeline ${pp#*:})"
+done
+for pp in perf- ui- ux-; do expect pipes_impact "${pp}im RESULT: PASS"; done
+
+s_pipes_slug() {  # slug ↔ Pipeline hai chiều; tiền tố chỉ khớp ở đầu slug
+    pa_mk "$2" mig-a "Hạ tầng" impact; pv "$1" "$2" mig-a plan
+    pa_mk "$2" rm-a "Refactor" impact; pv "$1" "$2" rm-a plan
+    pa_mk "$2" ui-a "Thiết kế UI/UX" impact; pv "$1" "$2" ui-a plan
+    pa_mk "$2" data-fix "Feature" impact; pv "$1" "$2" data-fix plan
+    pa_mk "$2" migrate-db "Migration" impact; pv "$1" "$2" migrate-db plan
+    pa_mk "$2" xrm-a "Gỡ tính năng" impact; pv "$1" "$2" xrm-a plan
+    pa_mk "$2" form-ui "UI từ thiết kế" impact; pv "$1" "$2" form-ui plan
+    pb_mk "$2" rv-a "Sự cố"; pv "$1" "$2" rv-a report
+    pb_mk "$2" review-a "Review"; pv "$1" "$2" review-a report
+}
+step pipes_slug s_pipes_slug
+expect pipes_slug "mig-a analysis.md:4: slug mig-* phải có Pipeline 'Migration'"
+expect pipes_slug "rm-a analysis.md:4: slug rm-* phải có Pipeline 'Gỡ tính năng'"
+expect pipes_slug "ui-a analysis.md:4: slug ui-* phải có Pipeline 'UI từ thiết kế'"
+expect pipes_slug "data-fix analysis.md:4: slug data-* phải có Pipeline 'Sửa dữ liệu'"
+expect pipes_slug "migrate-db analysis.md:4: Pipeline 'Migration' phải dùng slug mig-* (hồ sơ 'migrate-db')"
+expect pipes_slug "xrm-a analysis.md:4: Pipeline 'Gỡ tính năng' phải dùng slug rm-* (hồ sơ 'xrm-a')"
+expect pipes_slug "form-ui analysis.md:4: Pipeline 'UI từ thiết kế' phải dùng slug ui-* (hồ sơ 'form-ui')"
+expect pipes_slug "rv-a analysis.md:4: slug rv-* phải có Pipeline 'Review'"
+expect pipes_slug "review-a analysis.md:4: Pipeline 'Review' phải dùng slug rv-* (hồ sơ 'review-a')"
+
+s_pipes_stage() {  # dùng sai stage: loại B chỉ --stage report; loại có triển khai không có --stage report
+    pb_mk "$2" rv-st Review; pv "$1" "$2" rv-st plan; pv "$1" "$2" rv-st done
+    pa_mk "$2" mig-st Migration impact; pv "$1" "$2" mig-st report
+    pv "$1" "$2" login report
+    run "$1" pipeline-check verify "$2/docs/features/login" --stage foo; echo "exit=$?"
+}
+step pipes_stage s_pipes_stage
+expect pipes_stage "rv-st analysis.md: Pipeline 'Review' là việc loại báo cáo (không acceptance/freeze) — dùng verify <feature> --stage report"
+expect pipes_stage "rv-st RESULT: FAIL (1 lỗi)"
+expect_not pipes_stage "rv-st acceptance.md"
+expect pipes_stage "mig-st analysis.md: Pipeline 'Migration' có triển khai (acceptance, task) — dùng verify <feature> --stage plan|done"
+expect pipes_stage "mig-st RESULT: FAIL (1 lỗi)"
+expect pipes_stage "login analysis.md: Pipeline 'Feature' có triển khai (acceptance, task) — dùng verify <feature> --stage plan|done"
+expect pipes_stage "Dùng: verify <feature-dir> --stage plan|done|report"
+
+s_pipes_prodruns() {  # verify --stage done: prod-runs.md cho Migration, Hạ tầng, Sửa dữ liệu (lỗi khác của done không xét ở đây)
+    pa_mk "$2" mig-p1 Migration impact; pv "$1" "$2" mig-p1 done
+    pa_mk "$2" ops-p1 "Hạ tầng" impact; pv "$1" "$2" ops-p1 done
+    pa_mk "$2" data-p1 "Sửa dữ liệu" impact; pv "$1" "$2" data-p1 done
+    pa_mk "$2" dep-p1 "Nâng cấp" impact; pv "$1" "$2" dep-p1 done
+    pa_mk "$2" mig-p2 Migration impact
+    printf '%s\n' '| Lần | Môi trường | Lệnh / script | User duyệt | Kết quả |' '|---|---|---|---|---|' '| 1 | prod | `m.sql` | user duyệt 2026-12-01: "chạy" | ok |' > "$2/docs/features/mig-p2/prod-runs.md"
+    pv "$1" "$2" mig-p2 done
+    pa_mk "$2" mig-p3 Migration impact
+    { pb_prodruns; printf '%s\n' '| 2 | prod | `m2.sql` | user ok | | 100 dòng trước = sau |' '| 3 | prod | `m3.sql` | user duyệt 1/12: "chạy" | ok | 5 = 5 |'; } > "$2/docs/features/mig-p3/prod-runs.md"
+    pv "$1" "$2" mig-p3 done
+    pa_mk "$2" mig-p4 Migration impact; pb_prodruns | head -n 2 > "$2/docs/features/mig-p4/prod-runs.md"; pv "$1" "$2" mig-p4 done
+    pa_mk "$2" mig-p5 Migration impact; pb_prodruns > "$2/docs/features/mig-p5/prod-runs.md"; pv "$1" "$2" mig-p5 done
+    pa_mk "$2" mig-p6 Migration impact; echo "Chạy lần 1 ngày 2026-12-01" > "$2/docs/features/mig-p6/prod-runs.md"; pv "$1" "$2" mig-p6 done
+}
+step pipes_prodruns s_pipes_prodruns
+expect pipes_prodruns "mig-p1 prod-runs.md: không tồn tại — Pipeline Migration chạy trên môi trường thật: điều phối viên ghi mỗi lần chạy (Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát)"
+expect pipes_prodruns "ops-p1 prod-runs.md: không tồn tại — Pipeline Hạ tầng"
+expect pipes_prodruns "data-p1 prod-runs.md: không tồn tại — Pipeline Sửa dữ liệu"
+expect_not pipes_prodruns "dep-p1 prod-runs.md"
+expect pipes_prodruns "mig-p2 prod-runs.md: bảng thiếu cột 'Đối soát'"
+expect pipes_prodruns "mig-p3 prod-runs.md:4: 'User duyệt' phải dạng user duyệt <yyyy-mm-dd>: \"<nguyên văn>\" (duyệt từng lần)"
+expect pipes_prodruns "mig-p3 prod-runs.md:4: thiếu 'Kết quả'"
+expect pipes_prodruns "mig-p3 prod-runs.md:5: 'User duyệt' phải dạng"
+expect_not pipes_prodruns "mig-p3 prod-runs.md:3:"
+expect pipes_prodruns "mig-p4 prod-runs.md: chưa có lần chạy nào — mỗi lần chạy trên môi trường thật một dòng"
+expect_not pipes_prodruns "mig-p5 prod-runs.md"
+expect pipes_prodruns "mig-p6 prod-runs.md: thiếu bảng (Lần | Môi trường | Lệnh / script | User duyệt | Kết quả | Đối soát)"
+
+s_pipes_report_ok() {  # mỗi Pipeline loại B: hồ sơ đủ → verify --stage report PASS (Phân tích: analysis đầy đủ, không cần report.md)
+    pipes_b > "$T/pipes.list"
+    while IFS=: read -r pp_pre pp_name; do pb_mk "$2" "${pp_pre}ok" "$pp_name"; pv "$1" "$2" "${pp_pre}ok" report; done < "$T/pipes.list"
+    # Review kết luận CHƯA ĐẠT vẫn là báo cáo hoàn chỉnh
+    pb_mk "$2" rv-chua Review; pb_sed "$2/docs/features/rv-chua" report.md 's/^- \*\*Kết luận:\*\* ĐẠT/- **Kết luận:** CHƯA ĐẠT — còn S2/'; pv "$1" "$2" rv-chua report
+}
+step pipes_report_ok s_pipes_report_ok
+for pp in inc- rel- req- rv- run- sec- plan-; do expect pipes_report_ok "${pp}ok RESULT: PASS"; done
+expect pipes_report_ok "rv-chua RESULT: PASS"
+
+s_pipes_report_bad() {  # verify --stage report: thiếu mục, mục rỗng, placeholder, thiếu cột bảng, reviewer-done cũ, thiếu work-plan...
+    R="$2/docs/features"
+    pb_mk "$2" inc-miss "Sự cố"; pb_sed "$R/inc-miss" report.md -e '/^## Root cause/d' -e '/^Chứng chỉ TLS/d'; pv "$1" "$2" inc-miss report
+    # Mục rỗng: comment 1 dòng, bảng chỉ có header (template chưa điền); comment nhiều dòng; dòng bảng toàn ô rỗng.
+    pb_mk "$2" inc-empty "Sự cố"; pb_sed "$R/inc-empty" report.md -e 's/^Gia hạn chứng chỉ lúc 10:20\.$/<!-- ghi biện pháp giảm nhẹ -->/' -e '/^| 10:00 | cảnh báo lỗi 5xx |$/d'
+    pv "$1" "$2" inc-empty report
+    pb_mk "$2" inc-tbl "Sự cố"; pb_sed "$R/inc-tbl" report.md -e 's/^Gia hạn chứng chỉ lúc 10:20\.$/<!-- ghi\nbiện pháp -->/' -e 's/^| 10:00 | cảnh báo lỗi 5xx |$/|  |  |/'; pv "$1" "$2" inc-tbl report
+    pb_mk "$2" inc-ph "Sự cố"; pb_sed "$R/inc-ph" report.md -e 's/| ops |/| <tên người làm> |/' -e 's/^| 1 | Tự động gia hạn chứng chỉ |/| 1 | |/'; pv "$1" "$2" inc-ph report
+    pb_mk "$2" inc-col "Sự cố"; pb_sed "$R/inc-col" report.md 's/^| # | Hạng mục | Người làm | Hạn |/| # | Việc | Người làm | Hạn |/'; pv "$1" "$2" inc-col report
+    pb_mk "$2" inc-norep "Sự cố"; rm "$R/inc-norep/report.md"; pv "$1" "$2" inc-norep report
+    pb_mk "$2" inc-an "Sự cố"; pb_sed "$R/inc-an" analysis.md -e '/^## 3\./d' -e '/^- \*\*Người đọc/d' -e 's/^- Ra quyết định từ báo cáo$/-/'; pv "$1" "$2" inc-an report
+    pb_mk "$2" rv-bad Review; pb_sed "$R/rv-bad" report.md -e 's/^| 1 | S3 |/| 1 | Cao |/' -e 's/^- \*\*Kết luận:\*\* ĐẠT/- **Kết luận:** Tốt/'; pv "$1" "$2" rv-bad report
+    pb_mk "$2" run-bad "Kiểm thử"; pb_sed "$R/run-bad" report.md -e 's/^| Nhóm | PASS | FAIL | BLOCKED |/| Nhóm | PASS | FAIL | Bỏ qua |/'; pv "$1" "$2" run-bad report
+    pb_mk "$2" run-text "Kiểm thử"; pb_sed "$R/run-text" report.md -e '/^| Nhóm |/d' -e '/^|---|---|---|---|$/d' -e 's/^| login | 10 | 0 | 0 |$/10 PASS, 0 FAIL/'; pv "$1" "$2" run-text report
+    pb_mk "$2" sec-bad "Audit bảo mật"; pb_sed "$R/sec-bad" report.md -e '/^| # | Mức | Phát hiện |/d' -e '/^|---|---|---|$/d' -e 's/^| 1 | S2 | lodash có CVE |$/không có phát hiện/'; pv "$1" "$2" sec-bad report
+    pb_mk "$2" plan-bad "Lập kế hoạch"; pb_sed "$R/plan-bad" report.md 's/^| login OTP | 3 ngày | feature tương tự mất 2.5 ngày |/| login OTP | 3 ngày | |/'; pv "$1" "$2" plan-bad report
+    pb_mk "$2" rel-noprod Release; rm "$R/rel-noprod/prod-runs.md"; pv "$1" "$2" rel-noprod report
+    pb_mk "$2" rv-old Review; touch -t 202001010000 "$R/rv-old/reviews/reviewer-done.md"; pv "$1" "$2" rv-old report
+    # Release: reviewer-done phải soát sau lần chạy trên môi trường thật cuối cùng (prod-runs.md mới hơn → FAIL).
+    pb_mk "$2" rel-old Release; touch -t 203001010000 "$R/rel-old/prod-runs.md"; pv "$1" "$2" rel-old report
+    pb_mk "$2" rv-nodone Review; rm "$R/rv-nodone/reviews/reviewer-done.md"; pv "$1" "$2" rv-nodone report
+    pb_mk "$2" rv-nowp Review; grep -v '`rv-nowp`' "$2/docs/work-plan.md" > "$2/wp.tmp" && cat "$2/wp.tmp" > "$2/docs/work-plan.md"; rm -f "$2/wp.tmp"; pv "$1" "$2" rv-nowp report
+    pb_mk "$2" req-bad "Phân tích"; pb_sed "$R/req-bad" analysis.md -e '/^## 9\. Mâu thuẫn/d'; pv "$1" "$2" req-bad report
+}
+step pipes_report_bad s_pipes_report_bad
+expect pipes_report_bad "inc-miss report.md: thiếu mục '## Root cause' (bắt buộc cho Pipeline Sự cố)"
+expect pipes_report_bad "inc-miss RESULT: FAIL (1 lỗi)"
+expect pipes_report_bad "inc-empty report.md:11: mục 'Giảm nhẹ' trống"
+expect pipes_report_bad "inc-empty report.md:6: mục 'Timeline' trống"
+expect pipes_report_bad "inc-tbl report.md:6: mục 'Timeline' trống"
+expect pipes_report_bad "inc-tbl report.md:12: mục 'Giảm nhẹ' trống"
+expect pipes_report_bad "inc-ph report.md:17: placeholder chưa điền: <tên người làm>"
+expect pipes_report_bad "inc-ph report.md:17: action item thiếu 'Hạng mục'"
+expect pipes_report_bad "inc-col report.md:14: mục 'Action items' phải là bảng có cột 'Hạng mục'"
+expect pipes_report_bad "inc-norep report.md: không tồn tại"
+expect pipes_report_bad "inc-an analysis.md: thiếu mục '## 3. Góc nhìn người dùng' (người đọc báo cáo: ai đọc, đọc để quyết định gì)"
+expect pipes_report_bad "inc-an analysis.md:2: mục '1. Mục tiêu' trống"
+expect pipes_report_bad "rv-bad report.md:7: mức 'Cao' không hợp lệ (S1–S4)"
+expect pipes_report_bad "rv-bad report.md:8: mục 'Kết luận' thiếu '**Kết luận:** ĐẠT | CHƯA ĐẠT'"
+expect pipes_report_bad "run-bad report.md:6: bảng 'Kết quả' thiếu cột 'BLOCKED'"
+expect_not pipes_report_bad "run-bad report.md:6: bảng 'Kết quả' thiếu cột 'PASS'"
+expect pipes_report_bad "run-text report.md:6: mục 'Kết quả' phải là bảng có cột 'PASS', 'FAIL', 'BLOCKED'"
+expect pipes_report_bad "sec-bad report.md:6: mục 'Phát hiện' phải là bảng có cột 'Mức' (S1–S4)"
+expect pipes_report_bad "plan-bad report.md:9: ước lượng 'login OTP' thiếu 'Căn cứ'"
+expect pipes_report_bad "rel-noprod prod-runs.md: không tồn tại — Pipeline Release chạy trên môi trường thật"
+expect pipes_report_bad "rv-old reviews/reviewer-done.md: cũ hơn report.md — reviewer đánh giá lại trên phiên bản cuối"
+expect pipes_report_bad "rv-old reviews/reviewer-done.md: cũ hơn analysis.md"
+expect pipes_report_bad "rel-old reviews/reviewer-done.md: cũ hơn prod-runs.md — reviewer đánh giá lại trên phiên bản cuối"
+expect pipes_report_bad "rv-nodone reviews/reviewer-done.md: thiếu review của reviewer-done (cổng hoàn thành, bắt buộc)"
+expect pipes_report_bad "rv-nowp docs/work-plan.md: chưa có hạng mục cho rv-nowp — agent planner cập nhật"
+expect pipes_report_bad "req-bad analysis.md: thiếu mục '## 9. Mâu thuẫn'"
+expect_not pipes_report_bad "req-bad report.md"
+
 [ -n "${CONF_WORKER:-}" ] && exit 0   # worker xong phần của mình; phần dưới chỉ tiến trình chính chạy
 collect
 
-for lg in meta unc setup; do
+for lg in meta process pipelines unc setup-ps setup-sh installer-ps installer-sh; do
     if [ -s "$T/$lg.log" ]; then cat "$T/$lg.log"; FAILS=$((FAILS + $(grep -c '^✗' "$T/$lg.log")))
     else FAILS=$((FAILS + 1)); echo "✗ $lg: không có kết quả"; fi
 done

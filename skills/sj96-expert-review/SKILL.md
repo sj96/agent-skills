@@ -1,6 +1,6 @@
 ---
 name: sj96-expert-review
-description: Playbook review cho reviewer và agent chuyên gia (solution-architect, technical-consultant, qc-manager, tech-lead, ui-ux-engineer) — quy trình chung, checklist "Đạt khi", phát hiện có bằng chứng, mức S1–S4, kết luận ĐẠT/CHƯA ĐẠT. Dùng khi review kế hoạch, code, kết quả, cổng reviewer-plan/reviewer-done.
+description: Playbook review cho reviewer và agent chuyên gia (solution-architect, technical-consultant, qc-manager, tech-lead, ui-ux-engineer, security-auditor) — quy trình chung, checklist "Đạt khi", phát hiện có bằng chứng, mức S1–S4, kết luận ĐẠT/CHƯA ĐẠT. Dùng khi review kế hoạch, code, kết quả, cổng reviewer-plan/reviewer-done.
 license: MIT
 ---
 
@@ -15,11 +15,12 @@ Mỗi agent đọc file này **và đúng một playbook** của vai mình — k
 | Vai (agent) | Playbook | Được gọi khi | Ghi vào |
 |---|---|---|---|
 | `reviewer` | [roles/reviewer.md](roles/reviewer.md) | mọi pipeline có acceptance: trước checkpoint 2, trước khi báo xong | `reviews/reviewer-plan.md`, `reviews/reviewer-done.md` |
-| `solution-architect` | [roles/solution-architect.md](roles/solution-architect.md) | Feature/Refactor; Sửa lỗi mức ảnh hưởng ≥ Cao | `analysis.md` 6.4, `docs/adr/`, `reviews/solution-architect.md` |
-| `technical-consultant` | [roles/technical-consultant.md](roles/technical-consultant.md) | `Công nghệ mới: Có`, mức ảnh hưởng ≥ Cao, Spike | `reviews/technical-consultant.md` |
-| `qc-manager` | [roles/qc-manager.md](roles/qc-manager.md) | Feature/Refactor/Sửa lỗi/Automation/Thiết kế test | `reviews/qc-manager.md` |
-| `tech-lead` | [roles/tech-lead.md](roles/tech-lead.md) | Feature/Refactor/Sửa lỗi/Automation; review code task lớn/lõi | `reviews/tech-lead.md` |
-| `ui-ux-engineer` | [roles/ui-ux-engineer.md](roles/ui-ux-engineer.md) | `Đổi UI/UX: Có` | `reviews/ui-ux-engineer.md` |
+| `solution-architect` | [roles/solution-architect.md](roles/solution-architect.md) | Feature/Refactor; Migration, Hạ tầng, Gỡ tính năng, Hiệu năng; Nâng cấp/Sửa lỗi mức ảnh hưởng ≥ Cao | `analysis.md` 6.4, `docs/adr/`, `reviews/solution-architect.md` |
+| `technical-consultant` | [roles/technical-consultant.md](roles/technical-consultant.md) | `Công nghệ mới: Có`, mức ảnh hưởng ≥ Cao, Spike; Nâng cấp | `reviews/technical-consultant.md` |
+| `qc-manager` | [roles/qc-manager.md](roles/qc-manager.md) | Feature/Refactor/Sửa lỗi/Automation/Thiết kế test; Nâng cấp, Migration, Gỡ tính năng, Hiệu năng, Sửa dữ liệu, UI từ thiết kế | `reviews/qc-manager.md` |
+| `tech-lead` | [roles/tech-lead.md](roles/tech-lead.md) | Feature/Refactor/Sửa lỗi/Automation + mọi pipeline loại A trừ Thiết kế UI/UX; review code task lớn/lõi; pipeline Review (viết `report.md`) | `reviews/tech-lead.md`, `report.md` (hồ sơ `rv-<slug>`) |
+| `ui-ux-engineer` | [roles/ui-ux-engineer.md](roles/ui-ux-engineer.md) | `Đổi UI/UX: Có`; pipeline UI từ thiết kế, Thiết kế UI/UX | `reviews/ui-ux-engineer.md`, `docs/design/<slug>/` |
+| `security-auditor` | [roles/security-auditor.md](roles/security-auditor.md) | pipeline Audit bảo mật; review bảo mật khi được giao | `report.md` (hồ sơ `sec-<slug>`), `reviews/security-auditor.md` |
 
 Đường dẫn `reviews/` nằm trong `docs/features/<slug>/`. Format file: `sj96-work-pipeline/templates/review.md`. Danh sách review bắt buộc do script tính từ `analysis.md` mục 2 + mức ảnh hưởng (`sj96-work-pipeline/orchestration.md`).
 

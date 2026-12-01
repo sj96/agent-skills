@@ -45,7 +45,7 @@ Scenario web **phải có tag `web`** — hook mở context, lưu bằng chứng
 
 - Locator khai báo **một lần trong page object**; spec chỉ có tên nghiệp vụ (tên trang, nhãn nút người dùng thấy), step không chứa selector.
 - Toạ độ (`page.mouse.click(x, y)`) chỉ cho canvas/bản đồ — tính theo bounding box của phần tử, không pixel tuyệt đối.
-- Phải xuống mức 4–5 vì app thiếu label/role → ghi `docs/debt.md` S3 (accessibility + automation), đề xuất dev bổ sung.
+- Phải xuống mức 4–5 vì app thiếu label/role → nợ S3 vào `docs/debt.md` (accessibility + automation), đề xuất dev bổ sung — trong bộ agent: trả mục "Debt:", điều phối viên ghi.
 
 ### 3. Viết code
 - **Page object** (`support/web/pages/`): class nhận `Page`, locator là getter, thao tác nghiệp vụ (`enterEmail`), doc comment tiếng Việt, không assert.

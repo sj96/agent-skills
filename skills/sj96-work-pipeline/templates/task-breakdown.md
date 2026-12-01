@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|---|
 | T1 | | | TS-01 | — | S | todo |
 
-Trạng thái: `todo` · `doing` · `done` · `blocked (<lý do>)` · Kích thước: `S` (≤ 2 file, ≤ ~150 dòng) · `M` (≤ 5 file) — lớn hơn phải tách.
+Trạng thái: `todo` · `doing` · `done` · `blocked (<lý do>)` (giá trị khác → `waves` FAIL) · Phụ thuộc: `T<n>` cách nhau bằng dấu phẩy, không có thì `—` (không viết dạng khoảng `T1–T3`) · Kích thước: `S` (≤ 2 file, ≤ ~150 dòng) · `M` (≤ 5 file) — lớn hơn phải tách.
 
 ## Chi tiết task
 
@@ -37,10 +37,10 @@ Trạng thái: `todo` · `doing` · `done` · `blocked (<lý do>)` · Kích thư
 - **Rủi ro / giả định:** <vd: "giả định API trả `amount` đơn vị VND, chưa xác nhận — câu hỏi #2 analysis.md"; không có thì ghi "Không có">
 
 ## Phát sinh
-<việc mới phát hiện khi triển khai, chưa làm, chờ user quyết>
+<việc mới phát hiện khi triển khai, chưa làm, chờ user quyết — sau `freeze` điều phối viên ghi từ báo cáo agent>
 
 ## Lịch sử lỗi & rà soát
-Ghi mọi lỗi cần > 1 lần sửa, mọi lỗi thiết kế, mọi lần bắt đầu lại. Không xoá entry cũ.
+Ghi mọi lỗi cần > 1 lần sửa, mọi lỗi thiết kế, mọi lần bắt đầu lại (điều phối viên ghi từ báo cáo agent). Không xoá entry cũ.
 
 ### B1 — <tóm tắt lỗi> (<YYYY-MM-DD>)
 - **Triệu chứng:** <hiện tượng, scenario FAIL nào, log/output>

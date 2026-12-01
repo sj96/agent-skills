@@ -3,13 +3,17 @@
 > Nguồn: <link Jira> · <link Figma> · <file> · mô tả của user (<ngày>)
 > Trạng thái: Draft | Đã xác nhận | Đã cập nhật sau triển khai
 > Thứ tự phân tích: người dùng (mục 3) → luồng + yêu cầu (4–5) → kiến trúc → hệ thống → logic (6) → ảnh hưởng (7) → output đạt được (8).
+> Hồ sơ nhẹ loại B (Sự cố, Release, Review, Kiểm thử, Audit bảo mật, Lập kế hoạch): chỉ cần mục 1 (Mục tiêu), 2 (Pipeline, Tính năng nếu có), 3 (người dùng của báo cáo: ai đọc, đọc để quyết định gì) — xoá các mục còn lại. Riêng `Phân tích` (req-*) viết đủ mục 1–13.
 
 ## 1. Mục tiêu
 - Bài toán nghiệp vụ:
 - Định nghĩa thành công (đo được):
 
 ## 2. Phạm vi
-- **Pipeline:** Feature <!-- Feature | Sửa lỗi | Refactor | Tài liệu | Thiết kế test | Automation | Spike | Dọn dẹp — slug bug-* = Sửa lỗi, refactor-* = Refactor -->
+- **Pipeline:** Feature <!-- Feature | Sửa lỗi | Refactor | Tài liệu | Thiết kế test | Automation | Spike | Dọn dẹp — slug bug-* = Sửa lỗi, refactor-* = Refactor.
+     Loại A (đủ 8 bước): Nâng cấp dep-* | Migration mig-* | Hạ tầng ops-* | Gỡ tính năng rm-* | Hiệu năng perf-* | Sửa dữ liệu data-* | UI từ thiết kế ui-* | Thiết kế UI/UX ux-*.
+     Loại B (đầu ra là báo cáo report.md, không acceptance/freeze, verify --stage report): Sự cố inc-* | Release rel-* | Phân tích req-* | Review rv-* | Kiểm thử run-* | Audit bảo mật sec-* | Lập kế hoạch plan-*.
+     Slug có tiền tố trên thì Pipeline phải đúng giá trị tương ứng (và ngược lại). -->
 - **Tính năng:** <slug tính năng> <!-- = thư mục spec specs/<nhóm>/<tính năng>/ = tag spec; Feature: trùng slug hồ sơ -->
 - **Đổi UI/UX:** Không <!-- Có → ui-ux-engineer review kế hoạch -->
 - **Công nghệ mới:** Không <!-- Có (thư viện/dịch vụ/framework mới, đổi công nghệ) → technical-consultant review kế hoạch -->
@@ -148,7 +152,7 @@ Mỗi thứ **có sẵn** sẽ bị sửa/xoá/đổi hành vi (hàm, class, API
 - **Biện pháp:** <bắt buộc từ mức Cao: feature flag/canary, kế hoạch rollback đã thử, theo dõi log/metric sau triển khai, thông báo consumer; mức Nghiêm trọng: user duyệt riêng, triển khai từng bước>
 
 ### Scenario hiện có bị ảnh hưởng
-Scenario có sẵn (`test-scenarios.md`, spec Gauge) của vùng trong bảng trên. Tìm bằng công cụ (grep R-id/tên tính năng, thư mục `specs/<nhóm>/<slug>/`, `pipeline-check steps --grep`). **Cập nhật / loại bỏ chỉ khi requirement đổi hoặc user quyết định — không bao giờ vì scenario chạy không PASS.** Không có scenario nào bị ảnh hưởng → 1 dòng "Không có" kèm cách đã tìm.
+Scenario có sẵn (`test-scenarios.md`, spec Gauge) của vùng trong bảng trên. Tìm bằng công cụ (grep R-id/tên tính năng, thư mục `specs/<nhóm>/<tính năng>/` (field `Tính năng:` mục 2), `pipeline-check steps --grep`). **Cập nhật / loại bỏ chỉ khi requirement đổi hoặc user quyết định — không bao giờ vì scenario chạy không PASS.** Không có scenario nào bị ảnh hưởng → 1 dòng "Không có" kèm cách đã tìm.
 
 | Scenario (file · tag/TS) | Quyết định (giữ / cập nhật / loại bỏ / gộp-tách) | Lý do (R-/BR- mới hoặc quyết định của user) | Xử lý |
 |---|---|---|---|

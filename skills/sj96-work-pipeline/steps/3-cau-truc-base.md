@@ -4,6 +4,8 @@
 
 ## 3. Xác định cấu trúc base
 
+**Thứ tự trong bộ agent:** sau checkpoint 1, `solution-architect` (mục 6.4) chạy song song với `analyst` (bảng ảnh hưởng, mức độ ảnh hưởng hệ thống, scenario hiện có bị ảnh hưởng — đầu vào bắt buộc của acceptance bước 4, nên `test-designer` chỉ bắt đầu khi phần này xong). Thiết kế cụ thể theo kết luận 6.4 làm khi 6.4 đã có (cùng lượt break task). ADR viết ở bước này là file kế hoạch — không ghi changelog của feature.
+
 - Đối chiếu thiết kế với mục "Lesson áp dụng" trong `analysis.md`.
 - **Quy ước** (kiến trúc chuẩn, thư mục, naming) **lấy từ `docs/conventions.md`** (chỉ đọc mục liên quan): đặt file theo bảng "Đặt code mới ở đâu", tuân chiều phụ thuộc ở mục Kiến trúc — không suy convention từ code. **Hiện trạng** của vùng sẽ đụng thì lấy từ code base (đã đọc ở bước 1, mục 6 "Hiện tại"); đọc thêm chỉ khi thiết kế cần chi tiết chưa có.
 - Code: chỉ đọc code cần cho thiết kế (module tái sử dụng được, interface sẽ gọi — dùng code index/codegraph nếu agent có). Biến mục 6 (kiến trúc → hệ thống → logic) thành thiết kế cụ thể: cấu trúc file/module, interface, data model. Thiết kế cần thứ conventions chưa quy định → ghi "Phát sinh", đề xuất user bổ sung conventions.

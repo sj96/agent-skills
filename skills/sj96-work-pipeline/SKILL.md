@@ -1,6 +1,6 @@
 ---
 name: sj96-work-pipeline
-description: Quy trình làm việc chuẩn cho mọi việc không tầm thường — chọn pipeline (feature, sửa lỗi/hotfix, thay đổi nhỏ, refactor, tài liệu, thiết kế test, automation, spike, dọn dẹp), phân tích → acceptance đóng băng → task → triển khai → kiểm thử → release, điều phối agent theo vai trò. Dùng khi user giao việc từ mô tả, Jira, Figma hoặc file; câu hỏi đơn giản không cần.
+description: Quy trình làm việc chuẩn cho mọi việc không tầm thường — chọn pipeline (feature, sửa lỗi/hotfix, thay đổi nhỏ, refactor, nâng cấp, migration, hạ tầng, gỡ tính năng, hiệu năng, sửa dữ liệu, UI từ thiết kế, thiết kế UI/UX, tài liệu, thiết kế test, automation, spike, dọn dẹp; báo cáo: sự cố, release, phân tích, review, kiểm thử, audit bảo mật, lập kế hoạch), phân tích → acceptance đóng băng → task → triển khai → kiểm thử → release, điều phối agent theo vai trò. Dùng khi user giao việc từ mô tả, Jira, Figma hoặc file; câu hỏi đơn giản không cần.
 license: MIT
 compatibility: Script chạy bằng sh (macOS, Linux, Git Bash) hoặc PowerShell 5.1+; hook guard-scope cần sh.
 ---
@@ -33,16 +33,33 @@ Xác định loại việc **trước bước 1**, nói cho user biết đã ch�
 | **Feature** | thêm/đổi hành vi, API, dữ liệu | 8 bước trong file này | sau bước 2, sau bước 5 |
 | **Sửa lỗi / hotfix** | hành vi sai so với yêu cầu/thiết kế đã có | [`pipelines/bugfix.md`](pipelines/bugfix.md) | 1 lần: root cause + acceptance + task |
 | **Thay đổi nhỏ** | không đổi hành vi, ≤ 2 file, không ai phụ thuộc (đủ điều kiện ở file) | [`pipelines/small-change.md`](pipelines/small-change.md) | không (báo sau khi xong) |
-| **Refactor / nâng cấp** | đổi cấu trúc, nâng dependency/framework, **không** đổi hành vi | [`pipelines/refactor.md`](pipelines/refactor.md) | sau kế hoạch + acceptance |
-| **Tài liệu** | output là tài liệu | [`pipelines/docs.md`](pipelines/docs.md) + skill `sj96-doc-writing` | sau xác định người đọc, sau dàn ý |
+| **Refactor** | đổi cấu trúc, **không** đổi hành vi (nâng phiên bản → Nâng cấp) | [`pipelines/refactor.md`](pipelines/refactor.md) | sau kế hoạch + acceptance |
+| **Nâng cấp** | nâng dependency/framework/runtime, vá CVE, không đổi hành vi | [`pipelines/dependency-upgrade.md`](pipelines/dependency-upgrade.md) | sau kế hoạch + acceptance (CVE gấp: 1 lần như hotfix) |
+| **Migration** | đổi schema có chuyển dữ liệu, chuyển DB/hệ thống | [`pipelines/migration.md`](pipelines/migration.md) | sau bước 2, sau bước 5; **từng lần** chạy môi trường thật |
+| **Hạ tầng** | CI/CD, IaC, cấu hình môi trường, giám sát, nâng DB server/cluster | [`pipelines/infra.md`](pipelines/infra.md) | sau bước 2, sau bước 5; **từng lần** chạy môi trường thật |
+| **Gỡ tính năng** | gỡ tính năng/API đang có người dùng (code chết → Dọn dẹp) | [`pipelines/deprecation.md`](pipelines/deprecation.md) | sau bước 2 (lịch gỡ), sau bước 5 |
+| **Hiệu năng** | chỉ số hiệu năng phải đạt mục tiêu bằng số | [`pipelines/performance.md`](pipelines/performance.md) | sau bước 2 (mục tiêu + baseline), sau bước 5 (+ đồng ý test tải) |
+| **Sửa dữ liệu** | dữ liệu đã lưu trên môi trường thật bị sai | [`pipelines/data-fix.md`](pipelines/data-fix.md) | sau bước 2, sau bước 5; **từng lần** chạy môi trường thật |
+| **UI từ thiết kế** | dựng giao diện từ Figma/ảnh/URL đã có, logic đã có | [`pipelines/ui-from-design.md`](pipelines/ui-from-design.md) | sau bước 2, sau bước 5 (+ ngưỡng so screenshot) |
+| **Thiết kế UI/UX** | chưa có thiết kế; output là spec + prototype HTML | [`pipelines/ux-design.md`](pipelines/ux-design.md) | sau bước 2, sau bước 5 |
+| **Tài liệu** | output là tài liệu | [`pipelines/docs.md`](pipelines/docs.md) + skill `sj96-doc-writing` | sau xác định người đọc, sau dàn ý, sau acceptance + task (→ `freeze`) |
 | **Thiết kế test** | output là test scenario / test plan | [`pipelines/test-design.md`](pipelines/test-design.md) + skill `sj96-test-design` | sau bảng độ phủ, trước khi chốt |
 | **Automation** | tự động hoá scenario đã có, sửa suite hỏng/flaky | [`pipelines/automation.md`](pipelines/automation.md) + skill `sj96-gauge-automation` | sau danh sách scenario + khám phá |
 | **Nghiên cứu / spike** | câu hỏi kỹ thuật, so sánh phương án, POC | [`pipelines/spike.md`](pipelines/spike.md) | sau câu hỏi + timebox, khi có kết luận |
-| **Dọn dẹp** | code/file/dependency không còn dùng | skill `sj96-housekeeping` (hồ sơ `housekeeping-<yyyymmdd>`, `Pipeline: Dọn dẹp`) | sau báo cáo quét (user duyệt danh sách xoá) |
+| **Dọn dẹp** | code/file/dependency không còn dùng | skill `sj96-housekeeping` (hồ sơ `housekeeping-<yyyymmdd>`, `Pipeline: Dọn dẹp`) | sau báo cáo quét (user duyệt danh sách xoá), sau kế hoạch + acceptance (→ `freeze`) |
+| **Sự cố** | sự cố đang/vừa xảy ra trên môi trường thật | [`pipelines/incident.md`](pipelines/incident.md) | từng biện pháp giảm nhẹ, khi chốt postmortem |
+| **Release** | phát hành các hạng mục đã xong lên môi trường thật | [`pipelines/release.md`](pipelines/release.md) | chốt phạm vi, go/no-go, **từng lần** chạy môi trường thật |
+| **Phân tích** | chỉ phân tích requirement, chưa cam kết triển khai | [`pipelines/requirement-analysis.md`](pipelines/requirement-analysis.md) | khi có câu hỏi mở, khi xong |
+| **Review** | review một PR/branch/dải commit | [`pipelines/code-review.md`](pipelines/code-review.md) | trước khi đăng comment lên PR |
+| **Kiểm thử** | chạy bộ test có sẵn trên một build, báo cáo | [`pipelines/test-run.md`](pipelines/test-run.md) | sau chốt build + bộ scenario, khi có đề xuất go/no-go |
+| **Audit bảo mật** | đánh giá bảo mật theo OWASP/ASVS | [`pipelines/security-audit.md`](pipelines/security-audit.md) | sau phạm vi (+ duyệt quét môi trường thật), S1 báo ngay |
+| **Lập kế hoạch** | chia epic thành hạng mục, ước lượng, phụ thuộc | [`pipelines/planning.md`](pipelines/planning.md) | duyệt kế hoạch trước khi ghi work-plan |
 
 Chỉ đọc file pipeline đã chọn. Các pipeline dùng chung luật của file này: acceptance đóng băng, changelog, xoá an toàn, fix loop, phân mức vi phạm, chỉ báo xong khi 100% PASS.
 
-Hồ sơ của một việc: `docs/features/<slug>/` gồm `analysis.md`, `acceptance.md`, `tasks.md`, `changelog.md`, `freeze.ini`, `reviews/`, `exploration-*.md`. **Slug hồ sơ** đặt theo việc (Feature: tên tính năng; sửa lỗi `bug-<...>`; refactor `refactor-<...>`; automation `auto-<...>`; dọn dẹp `housekeeping-<yyyymmdd>`) — mỗi việc một hồ sơ, một acceptance. **Tính năng** (field `Tính năng:` ở `analysis.md` mục 2) = thư mục spec `specs/<nhóm>/<tính năng>/` = tag tính năng của spec; với Feature thì trùng slug. Chạy scenario Gauge: `--tags "ts-<n> & <tính năng>"`.
+**Loại B — đầu ra là báo cáo** (Sự cố, Release, Phân tích, Review, Kiểm thử, Audit bảo mật, Lập kế hoạch): không sửa code sản phẩm, không acceptance/`freeze`; hồ sơ nhẹ (`analysis.md` mục 1–3 — Phân tích: đủ 1–13; `report.md` theo `templates/report-<loại>.md`; `reviewer-done`) → `pipeline-check verify <feature> --stage report`. **Môi trường thật** (Migration, Hạ tầng, Sửa dữ liệu, Release): agent chuẩn bị + chạy thử non-prod; chỉ điều phối viên chạy trên môi trường thật, ngay sau khi user duyệt từng lần, ghi `prod-runs.md`.
+
+Hồ sơ của một việc: `docs/features/<slug>/` gồm `analysis.md`, `acceptance.md`, `tasks.md`, `changelog.md`, `freeze.ini`, `reviews/`, `exploration-*.md` (+ `prod-runs.md`, `report.md` theo pipeline). **Slug hồ sơ** đặt theo việc (Feature: tên tính năng; sửa lỗi `bug-<...>`; refactor `refactor-<...>`; automation `auto-<...>`; thiết kế test `test-<...>`; dọn dẹp `housekeeping-<yyyymmdd>`; nâng cấp `dep-`, migration `mig-`, hạ tầng `ops-`, gỡ tính năng `rm-`, hiệu năng `perf-`, sửa dữ liệu `data-`, UI từ thiết kế `ui-`, thiết kế UI/UX `ux-`; sự cố `inc-`, release `rel-`, phân tích `req-`, review `rv-`, kiểm thử `run-`, audit bảo mật `sec-`, lập kế hoạch `plan-` — tiền tố và `Pipeline:` phải khớp nhau) — mỗi việc một hồ sơ, một acceptance. **Tính năng** (field `Tính năng:` ở `analysis.md` mục 2) = thư mục spec `specs/<nhóm>/<tính năng>/` = tag tính năng của spec; với Feature thì trùng slug. Chạy scenario Gauge: `--tags "ts-<n> & <tính năng>"`.
 
 **Kiểm tra bằng script, không bằng token.** `pipeline-check` (thư mục `scripts/` cạnh file này) kiểm thay agent — agent **không** đọc lại tài liệu/code để tự soát những gì script đã kiểm, chỉ đọc dòng lỗi script in ra. Hai bản cùng logic, không cần cài thêm gì; chọn theo shell đang dùng:
 
@@ -57,7 +74,7 @@ Bảng đầy đủ các lệnh (`verify`, `freeze`, `fix`, `lint`, `run`, `step
 
 ## Điều phối bằng agent
 
-Session chính là **điều phối viên**: chọn pipeline, gọi `planner` giữ kế hoạch tổng `docs/work-plan.md`, giao từng bước cho agent theo vai trò (skill `sj96-workflow-setup`; **mọi việc sẵn sàng giao cùng lúc**, task triển khai xếp đợt bằng `pipeline-check waves`), gom câu hỏi về cho user, chạy `freeze`/`restart`/`cleanup`, làm Release. Agent không hỏi user trực tiếp; mỗi agent chỉ đọc/sửa vùng trong `scope.conf`. Ma trận giao việc theo pipeline, song song, bảng review bắt buộc, phạm vi, chế độ vai trò cho công cụ không có agent: [orchestration.md](orchestration.md) — **điều phối viên đọc file này trước khi giao việc**.
+Session chính là **điều phối viên**: chọn pipeline, gọi `planner` giữ kế hoạch tổng `docs/work-plan.md`, giao từng bước cho agent theo vai trò (skill `sj96-workflow-setup`; **mọi việc sẵn sàng giao cùng lúc**, task triển khai xếp đợt bằng `pipeline-check waves`), gom câu hỏi về cho user, chạy `freeze`/`restart`/`cleanup`/`merge-changelog`, ghi `docs/debt.md` (từ mục "Debt:" trong báo cáo agent), làm Release. Agent không hỏi user trực tiếp; mỗi agent chỉ đọc/sửa vùng trong `scope.conf`. Ma trận giao việc theo pipeline, song song, bảng review bắt buộc, phạm vi, chế độ vai trò cho công cụ không có agent: [orchestration.md](orchestration.md) — **điều phối viên đọc file này trước khi giao việc**.
 
 ## Các bước
 

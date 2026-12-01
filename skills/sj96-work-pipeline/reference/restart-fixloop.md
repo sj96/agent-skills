@@ -38,7 +38,7 @@ Luôn quay về câu trả lời ở bước 2. Nếu đang viết mà không ch
 Không bao giờ. Không sửa, xoá, skip, đánh "N/A" scenario để đạt 100%. Không viết test chỉ để pass (assert luôn đúng, mock thay cho chính thứ đang kiểm tra).
 
 ### Sửa đi sửa lại không dứt (fix loop)
-Mọi lỗi cần > 1 lần sửa đều ghi vào "Lịch sử lỗi & rà soát" trong `tasks.md` ngay khi xảy ra, kể cả các lần sửa thất bại. Trước lần sửa đầu tiên, grep hai file `index.md` (dùng chung + project) theo từ khoá triệu chứng — 1 lần cho mỗi lỗi; chỉ mở file lesson chi tiết khi dòng index khớp.
+Mọi lỗi cần > 1 lần sửa đều ghi vào "Lịch sử lỗi & rà soát" trong `tasks.md` ngay khi xảy ra, kể cả các lần sửa thất bại (bộ agent: điều phối viên ghi từ báo cáo của agent — sau `freeze` agent không ghi `tasks.md`). Trước lần sửa đầu tiên, grep hai file `index.md` (dùng chung + project) theo từ khoá triệu chứng — 1 lần cho mỗi lỗi; chỉ mở file lesson chi tiết khi dòng index khớp.
 
 Quy tắc cứng:
 1. Lần sửa đầu thất bại → **không** sửa tiếp theo cảm tính. Thu thập bằng chứng: log, reproduce tối thiểu, đọc code liên quan rộng hơn.

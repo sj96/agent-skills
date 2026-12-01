@@ -49,8 +49,8 @@ Scenario mobile **phải có tag `mobile`** (spec hoặc scenario) — hook mở
 | 5 | **Toạ độ % màn hình** (`fallback: { xPct, yPct }` trong `locate.ts`, 0–100) | **Toạ độ % màn hình** |
 
 - Locator khai báo **một lần trong screen object**, mỗi nền tảng một danh sách; step và spec không chứa locator.
-- App thiếu accessibility id/resource-id → vẫn chạy bằng mức thấp hơn, ghi `docs/debt.md` (S3: "thiếu id cho automation", đề xuất dev thêm).
-- Test chạy bằng toạ độ dự phòng (log `[locate] ... dùng toạ độ dự phòng`) → không coi là ổn định lâu dài: ghi debt S3 kèm locator cần bổ sung.
+- App thiếu accessibility id/resource-id → vẫn chạy bằng mức thấp hơn, nợ S3 vào `docs/debt.md` ("thiếu id cho automation", đề xuất dev thêm — trong bộ agent: trả mục "Debt:", điều phối viên ghi).
+- Test chạy bằng toạ độ dự phòng (log `[locate] ... dùng toạ độ dự phòng`) → không coi là ổn định lâu dài: nợ S3 kèm locator cần bổ sung (mục "Debt:" của báo cáo, điều phối viên ghi `docs/debt.md`).
 
 ### 4. Viết code
 - **Screen object** (`support/mobile/screens/`): locator + thao tác nghiệp vụ của màn (`submitPhone(phone)`), doc comment tiếng Việt, không assert.

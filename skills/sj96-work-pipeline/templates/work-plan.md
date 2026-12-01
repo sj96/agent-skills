@@ -1,7 +1,7 @@
 # Kế hoạch tổng — <tên project>
 
 <!-- Đặt tại docs/work-plan.md. Agent planner lập và cập nhật (điều phối viên gọi khi nhận việc mới, qua mỗi checkpoint,
-     khi bị chặn và khi xong). verify --stage plan kiểm: file tồn tại và có hạng mục chứa slug của feature. -->
+     khi bị chặn và khi xong). verify --stage plan kiểm: file tồn tại và có dòng bảng chứa nguyên slug của feature (vd `so-du`; `so-du-v2` không tính). -->
 
 - **Cập nhật:** <YYYY-MM-DD> — <việc gì vừa đổi>
 - **Mục tiêu hiện tại:** <đợt này giao được gì cho người dùng>

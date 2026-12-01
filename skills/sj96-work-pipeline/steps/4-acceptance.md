@@ -4,7 +4,7 @@
 
 ## 4. Acceptance — checklist + test scenario 🔒
 
-Viết `acceptance.md` theo `templates/acceptance.md`, **cực kỳ chi tiết**, trước khi viết bất kỳ dòng triển khai nào. Đây là hợp đồng định nghĩa "xong". Sinh scenario theo skill `sj96-test-design` (chọn kỹ thuật theo dấu hiệu trong yêu cầu, error guessing từ knowledge, regression từ bảng ảnh hưởng) — không liệt kê theo cảm hứng.
+Viết `acceptance.md` theo `templates/acceptance.md`, **cực kỳ chi tiết**, trước khi viết bất kỳ dòng triển khai nào. **Đầu vào:** `analysis.md` đã xong bước 3 — bảng ảnh hưởng, mức độ ảnh hưởng hệ thống, scenario hiện có bị ảnh hưởng (regression và scenario rollback lấy từ đó); không viết song song với bước 3. Đây là hợp đồng định nghĩa "xong". Sinh scenario theo skill `sj96-test-design` (chọn kỹ thuật theo dấu hiệu trong yêu cầu, error guessing từ knowledge, regression từ bảng ảnh hưởng) — không liệt kê theo cảm hứng.
 
 **Độ phủ bắt buộc** — mỗi mục dưới đây phải có ít nhất 1 scenario, ghi rõ ID nguồn:
 - Mỗi requirement (R*) và acceptance criteria trong `analysis.md`
@@ -30,7 +30,7 @@ Cùng với cách verify (unit/integration test, lệnh, ARTEMIS/ADB, review, ga
 - **Area:** a2
 - **Cách verify:** gauge `specs/vi/so-du/xem-so-du.spec`
 ```
-`verify --stage plan` kiểm spec có scenario mang tag `ts-03` với ≥ 1 step; `freeze` đóng băng **cả spec và mọi concept cùng thư mục** (hash vào `freeze.ini`), hook chặn sửa chúng tới khi feature xong. Step implementation không bị đóng băng — sửa nó để scenario PASS. Bằng chứng PASS của scenario `gauge` là báo cáo JSON của Gauge (xem bước 7), không phải trace ARTEMIS; ARTEMIS/ADB chỉ là cách verify của scenario làm tay/thăm dò.
+Spec/concept viết ở bước này là file kế hoạch: không ghi changelog của feature (truy vết bằng hash trong `freeze.ini` và git). `verify --stage plan` kiểm spec có scenario mang tag `ts-03` với ≥ 1 step; `freeze` đóng băng **cả spec, mọi concept cùng thư mục và mọi concept dùng chung mà spec gọi tới** (`specs/concepts/...`, kể cả gián tiếp — chi tiết: `reference/pipeline-check.md`) (hash vào `freeze.ini`), hook chặn sửa chúng tới khi feature xong. Step implementation không bị đóng băng — sửa nó để scenario PASS. Bằng chứng PASS của scenario `gauge` là báo cáo JSON của Gauge (xem bước 7), không phải trace ARTEMIS; ARTEMIS/ADB chỉ là cách verify của scenario làm tay/thăm dò.
 
 **Checklist** gồm Definition of Done chung (build/lint/test pass, không TODO tạm, tài liệu cập nhật...) + các mục riêng của output.
 

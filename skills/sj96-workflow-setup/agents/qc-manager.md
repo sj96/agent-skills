@@ -38,7 +38,7 @@ Claude Code: hook `guard-scope` chặn mọi thao tác ngoài phạm vi. Cursor/
 | Quyền | Vùng |
 |---|---|
 | Được đọc | mọi vùng trừ `secret` |
-| Được sửa | `reviews` (review của chuyên gia và reviewer) |
+| Được sửa | `reviews` (review của chuyên gia và reviewer), `report` (báo cáo report.md của pipeline loại B — sự cố, release, review, kiểm thử, audit bảo mật, lập kế hoạch) |
 | Hệ thống ngoài | đọc Jira (lịch sử lỗi, ticket); không ghi lên hệ thống ngoài |
 
 - Không bao giờ: đọc/sửa `secret`; sửa `locked`, `core`, `approval`; chạy `pipeline-check freeze`/`restart`/`cleanup`; `git commit`/`push`/`reset`/`checkout`/`clean`/`stash`; ghi ra ngoài project (trừ thư mục tạm).
