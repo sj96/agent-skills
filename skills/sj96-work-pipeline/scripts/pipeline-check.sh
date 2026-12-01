@@ -651,7 +651,7 @@ function need_reviews(   lv) {
     else if (PIPE == "Hạ tầng") { rv("tech-lead", "Pipeline " PIPE); rv("solution-architect", "Pipeline " PIPE) }
     else if (PIPE == "Sửa dữ liệu") { rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
     else if (PIPE == "UI từ thiết kế") { rv("ui-ux-engineer", "Pipeline " PIPE); rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
-    else if (PIPE == "Thiết kế UI/UX") rv("ui-ux-engineer", "Pipeline " PIPE)
+    else if (PIPE == "Thiết kế UI/UX") { rv("ui-ux-engineer", "Pipeline " PIPE); rv("tech-lead", "Pipeline " PIPE); rv("qc-manager", "Pipeline " PIPE) }
     if (UIUX == "Có") rv("ui-ux-engineer", "Đổi UI/UX: Có")
     if (TECH == "Có") rv("technical-consultant", "Công nghệ mới: Có")
     else if (IMPMAX >= 3) rv("technical-consultant", "mức ảnh hưởng " lv[IMPMAX])

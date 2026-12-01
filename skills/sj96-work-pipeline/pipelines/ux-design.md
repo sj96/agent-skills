@@ -24,6 +24,6 @@ Hồ sơ: `docs/features/ux-<slug>/` — cùng bộ file, cùng `pipeline-check`
 
 Không làm: viết code sản phẩm; prototype gọi API/dữ liệu thật; tự chọn giữa các phương án UX ngang nhau (đưa phương án kèm khuyến nghị cho user); bỏ trạng thái lỗi/trống/đang tải.
 
-**Review và kế hoạch tổng:** `Pipeline: Thiết kế UI/UX`. Trước checkpoint: `ui-ux-engineer` — review do một phiên `ui-ux-engineer` khác phiên đang thiết kế — rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
+**Review và kế hoạch tổng:** `Pipeline: Thiết kế UI/UX`. Trước checkpoint: `ui-ux-engineer` (phiên khác phiên đang thiết kế), `tech-lead` (khả thi khi triển khai: component có sẵn, dữ liệu, API) và `qc-manager` (kiểm thử được: trạng thái, lỗi, dữ liệu biên) — script bắt buộc cả ba — rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Thiết kế UI/UX của bảng "Giao việc theo pipeline".

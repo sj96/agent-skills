@@ -7,6 +7,18 @@ Phiên bản hiện tại nằm ở `skills/sj96-workflow-setup/VERSION` — m�
 Chỉ khi user yêu cầu release mới lên `1.0.0`; sau đó theo SemVer (sửa lỗi → patch, thêm tính năng tương thích → minor, phá tương thích → major).
 Mỗi mục ghi **Added** (tạo), **Changed** (sửa), **Removed** (xoá), kèm lý do (yêu cầu của user hoặc lesson).
 
+## [0.0.4] — 2026-12-01
+
+### Changed
+- **Thiết kế UI/UX: review độc lập.** Người thiết kế là `ui-ux-engineer`, nên review bắt buộc thêm `tech-lead` (khả thi khi triển khai) và `qc-manager` (kiểm thử được). Nguồn: user chọn "Thêm cả hai" (2026-12-01).
+  - `pipeline-check` (sh + ps) bắt buộc đủ ba vai.
+  - Cập nhật `orchestration.md`, `pipelines/ux-design.md`, reference.
+  - Test `pipes_reviews` và kiểm tài liệu `pipelines-orchestration` kiểm hai chiều: trước khi sửa 3 ✗, sau khi sửa PASS.
+- `orchestration.md` hàng Thiết kế UI/UX: `ui-ux-engineer` tự ghi `changelog/T<n>.md` (khớp quyền đã thêm ở 0.0.2).
+- **User xác nhận hai quy tắc agent tài liệu đề xuất ở 0.0.2** (giữ nguyên, nay có nguồn — user đồng ý 2026-12-01):
+  - Kiểm thử: test FAIL được chạy lại tối đa 2 lần để nhận diện flaky; flaky vẫn ghi là FAIL.
+  - Nâng cấp: chế độ gấp bật khi CVSS ≥ 9.0, khi CVE đang bị khai thác, hoặc khi user nói "gấp".
+
 ## [0.0.3] — 2026-12-01
 
 ### Fixed

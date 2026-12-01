@@ -440,7 +440,7 @@ function Set-NeedReviews {
     elseif ($p -ceq 'Hạ tầng') { & $add 'tech-lead' "Pipeline $p"; & $add 'solution-architect' "Pipeline $p" }
     elseif ($p -ceq 'Sửa dữ liệu') { & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p" }
     elseif ($p -ceq 'UI từ thiết kế') { & $add 'ui-ux-engineer' "Pipeline $p"; & $add 'tech-lead' "Pipeline $p"; & $add 'qc-manager' "Pipeline $p" }
-    elseif ($p -ceq 'Thiết kế UI/UX') { & $add 'ui-ux-engineer' "Pipeline $p" }
+    elseif ($p -ceq 'Thiết kế UI/UX') { foreach ($r in @('ui-ux-engineer', 'tech-lead', 'qc-manager')) { & $add $r "Pipeline $p" } }
     if ($script:UiUx -ceq 'Có') { & $add 'ui-ux-engineer' 'Đổi UI/UX: Có' }
     if ($script:Tech -ceq 'Có') { & $add 'technical-consultant' 'Công nghệ mới: Có' }
     elseif ($script:ImpMax -ge 3) { & $add 'technical-consultant' "mức ảnh hưởng $($lv[$script:ImpMax])" }

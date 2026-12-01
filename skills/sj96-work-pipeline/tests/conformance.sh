@@ -2636,8 +2636,8 @@ expect pipes_reviews "data-rv reviews/qc-manager.md: thiếu review của qc-man
 expect_not pipes_reviews "data-rv reviews/solution-architect.md"
 for r in ui-ux-engineer tech-lead qc-manager; do expect pipes_reviews "ui-rv reviews/$r.md: thiếu review của $r (Pipeline UI từ thiết kế)"; done
 expect pipes_reviews "ux-rv reviews/ui-ux-engineer.md: thiếu review của ui-ux-engineer (Pipeline Thiết kế UI/UX)"
-expect_not pipes_reviews "ux-rv reviews/tech-lead.md"
-expect_not pipes_reviews "ux-rv reviews/qc-manager.md"
+expect pipes_reviews "ux-rv reviews/tech-lead.md: thiếu review của tech-lead (Pipeline Thiết kế UI/UX)"
+expect pipes_reviews "ux-rv reviews/qc-manager.md: thiếu review của qc-manager (Pipeline Thiết kế UI/UX)"
 
 s_pipes_impact() {  # mức ảnh hưởng hệ thống bắt buộc: Nâng cấp, Migration, Hạ tầng, Gỡ tính năng, Sửa dữ liệu
     pipes_a > "$T/pipes.list"

@@ -21,7 +21,7 @@ deprecation|Gỡ tính năng|rm-|A|-|solution-architect tech-lead qc-manager
 performance|Hiệu năng|perf-|A|-|tech-lead solution-architect qc-manager
 data-fix|Sửa dữ liệu|data-|A|prod|tech-lead qc-manager
 ui-from-design|UI từ thiết kế|ui-|A|-|ui-ux-engineer tech-lead qc-manager
-ux-design|Thiết kế UI/UX|ux-|A|-|ui-ux-engineer
+ux-design|Thiết kế UI/UX|ux-|A|-|ui-ux-engineer tech-lead qc-manager
 incident|Sự cố|inc-|B|-|analyst doc-writer
 release|Release|rel-|B|prod|verifier doc-writer
 requirement-analysis|Phân tích|req-|B|-|analyst

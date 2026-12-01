@@ -47,7 +47,7 @@ Cột Model áp dụng cho Claude Code (và mức suy luận của Codex). Curso
 | Hiệu năng | `analyst` (mục tiêu số, baseline ≥ 3 lần) ∥ `technical-consultant`² | `solution-architect` (6.4, profiling → điểm nóng) ∥ `analyst` (bước 3) → `test-designer` (scenario đo + regression) → `analyst` (mỗi tối ưu một task) | `implementer` (đo sau mỗi task) → `verifier`; test tải chỉ khi user đồng ý | `verifier` (đo 3 lần) → `reviewer` |
 | Sửa dữ liệu | `analyst` (truy vấn bản ghi sai + số đếm, root cause → `planner` thêm hạng mục Sửa lỗi) | `solution-architect`³ ∥ `analyst` (bước 3) → `test-designer` (dry-run, đối soát, idempotent, rollback trên bản sao) → `analyst` (task: script, đối soát, rollback) | `implementer` (script, chạy thử bản sao) → `verifier` → điều phối viên chạy thật⁴ (dry-run → ghi → đối soát, mỗi lần một câu duyệt) | `verifier` (`verify --stage done` kiểm `prod-runs.md`) → `reviewer` |
 | UI từ thiết kế | `analyst` ∥ `ui-ux-engineer` (trích token, trạng thái, breakpoint từ Figma/ảnh/URL) → `analyst` gộp | `analyst` (bước 3: component có sẵn, bảng ảnh hưởng) → `test-designer` (so screenshot theo ngưỡng, trạng thái trống/đang tải/lỗi, responsive, a11y) → `analyst` (task theo màn) | `implementer` / `automation-engineer` (snapshot test) → `verifier` ∥ `ui-ux-engineer` (kết quả trên thiết bị) | `verifier` → `reviewer` |
-| Thiết kế UI/UX | `analyst` ∥ `ui-ux-engineer` (quan sát app thật) → `analyst` gộp | `ui-ux-engineer` (màn × trạng thái, token) → `test-designer` (scenario review thử prototype) → `analyst` (task theo luồng/màn) | `ui-ux-engineer` (`docs/design/<slug>/spec.md` + `prototype/index.html`; điều phối viên ghi `changelog/T<n>.md` từ báo cáo) → `verifier` (mở prototype, scenario review) | `verifier` → `reviewer`; review kế hoạch: phiên `ui-ux-engineer` khác phiên thiết kế |
+| Thiết kế UI/UX | `analyst` ∥ `ui-ux-engineer` (quan sát app thật) → `analyst` gộp | `ui-ux-engineer` (màn × trạng thái, token) → `test-designer` (scenario review thử prototype) → `analyst` (task theo luồng/màn) | `ui-ux-engineer` (`docs/design/<slug>/spec.md` + `prototype/index.html`; ghi `changelog/T<n>.md` của task) → `verifier` (mở prototype, scenario review) | `verifier` → `reviewer`; review kế hoạch: phiên `ui-ux-engineer` khác phiên thiết kế ∥ `tech-lead` (khả thi khi triển khai) ∥ `qc-manager` (kiểm thử được) |
 | Thay đổi nhỏ | session chính làm trực tiếp, không agent | | | |
 
 **Pipeline báo cáo (loại B)** — không acceptance/`freeze`; hồ sơ nhẹ (`analysis.md` mục 1–3, `report.md`), cổng `reviewer-done` → `pipeline-check verify <feature> --stage report`:
@@ -141,7 +141,7 @@ Theo `analysis.md` mục 2 (`Pipeline`, `Đổi UI/UX`, `Công nghệ mới`) v�
 | Pipeline Hiệu năng | `tech-lead`, `solution-architect`, `qc-manager` |
 | Pipeline Sửa dữ liệu | `tech-lead`, `qc-manager` |
 | Pipeline UI từ thiết kế | `ui-ux-engineer`, `tech-lead`, `qc-manager` |
-| Pipeline Thiết kế UI/UX | `ui-ux-engineer` |
+| Pipeline Thiết kế UI/UX | `ui-ux-engineer`, `tech-lead`, `qc-manager` |
 | Pipeline loại B (Sự cố, Release, Phân tích, Review, Kiểm thử, Audit bảo mật, Lập kế hoạch) | — không review kế hoạch; chỉ cổng `reviewer-done` (mới hơn `report.md` / `analysis.md`) |
 | `Đổi UI/UX: Có` | + `ui-ux-engineer` |
 | `Công nghệ mới: Có` hoặc mức ảnh hưởng Cao trở lên | + `technical-consultant` |
