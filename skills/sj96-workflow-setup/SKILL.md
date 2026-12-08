@@ -67,6 +67,6 @@ File agent do user tự viết trong các thư mục trên không bị ghi đè 
 
 ## Dành cho người bảo trì bộ skill
 
-- Nguồn agent: `agents/<tên>.md` (định dạng Claude Code) + `agents/models.conf`. Sửa xong chạy `agents-sync` (skill `sj96-work-pipeline`, `scripts/agents-sync.sh|.ps1`) để sinh `generated/` và mục "Phạm vi" — không sửa tay `generated/`.
+- Nguồn agent: `agents/<tên>.md` + `agents/_shared.md` (luật chung) + `agents/_guard-scope-hook.inc` (hook Claude Code, `agents-sync` gắn vào frontmatter) + `agents/models.conf`. Sửa xong chạy `agents-sync` (skill `sj96-work-pipeline`, `scripts/agents-sync.sh|.ps1`) để sinh `generated/` và mục "Phạm vi" — không sửa tay `generated/`.
 - `VERSION` + mục đầu `CHANGELOG.md` phải trùng (conformance kiểm). Trước khi user yêu cầu release: mỗi lần đẩy lên GitHub tăng patch `0.0.x`; `1.0.0` chỉ khi user yêu cầu release.
 - `source.conf`: repo + nhánh dùng cho kiểm cập nhật.

@@ -164,7 +164,9 @@ check_process() {  # kiểm tĩnh tài liệu quy trình (không fixture) — m�
     b=""; r=$(prow "$O" "Dọn dẹp")
     for x in '`analyst`' '`qc-engineer`' '`reviewer`' 'reviewer-plan' 'verify --stage plan' 'freeze' '`verifier`'; do phas "$r" "$x" || b="$b orchestration thiếu $x;"; done
     for x in 'analyst' 'qc-engineer' 'reviewer-plan' 'freeze'; do grep -qF "$x" "$SK/sj96-housekeeping/SKILL.md" || b="$b housekeeping thiếu $x;"; done
-    r=$(prow "$W/SKILL.md" "**Dọn dẹp**"); [ "$(pcell "$r" 4 | grep -o 'checkpoint\|sau ' | wc -l)" -ge 2 ] || b="$b SKILL.md Dọn dẹp cần 2 checkpoint;"
+    CH="$W/reference/pipeline-chooser.md"
+    r=$(prow "$CH" "**Dọn dẹp**"); [ "$(pcell "$r" 4 | grep -o 'checkpoint\|sau ' | wc -l)" -ge 2 ] || b="$b pipeline-chooser Dọn dẹp cần 2 checkpoint;"
+    grep -qF 'pipeline-chooser.md' "$W/SKILL.md" || b="$b SKILL.md chưa trỏ pipeline-chooser;"
     prep cleanup-gates "$b"
 
     # 2 (S2) qc-engineer viết acceptance SAU khi analyst có bảng ảnh hưởng + mức ảnh hưởng (bước 3) — không song song
@@ -482,25 +484,31 @@ EOF
     rm -rf "$NT"
     prep tasks-template-columns "$b"
 
-    # 21 (S2) thân 5 agent: Đầu vào/Bàn giao/Tạo file output (R20, R23, BR-15); BR-14 (TS-97, TS-98)
+    # 21 (S2) thân 5 agent + _shared.md (R20, R23, BR-15, BR-14 — TS-97, TS-98)
     b=""
-    for a in analyst qc-engineer implementer qc-engineer reviewer verifier; do
+    SH="$AG/_shared.md"
+    [ -f "$SH" ] || b="$b thiếu agents/_shared.md;"
+    grep -qF '## Đầu vào' "$SH" || b="$b _shared.md thiếu Đầu vào;"
+    grep -qF '## Tạo file output' "$SH" || b="$b _shared.md thiếu Tạo file output;"
+    grep -qF 'cp <template>' "$SH" || b="$b _shared.md thiếu cp template;"
+    grep -qF 'Ghi hộ:' "$SH" || b="$b _shared.md thiếu đường lui Ghi hộ;"
+    grep -qF 'handoff/' "$SH" || b="$b _shared.md Bàn giao chưa trỏ handoff/;"
+    grep -qF 'BR-14' "$SH" || b="$b _shared.md thiếu BR-14;"
+    grep -qF 'NEXT' "$SH" || b="$b _shared.md thiếu NEXT;"
+    for a in analyst qc-engineer implementer reviewer verifier; do
         f="$AG/$a.md"
+        grep -qF '_shared.md' "$f" || b="$b $a.md chưa trỏ agents/_shared.md;"
         grep -qF '## Đầu vào' "$f" || b="$b $a.md thiếu Đầu vào;"
         grep -qF '## Bàn giao' "$f" || b="$b $a.md thiếu Bàn giao;"
         grep -qF 'handoff/' "$f" || b="$b $a.md Bàn giao chưa trỏ handoff/;"
-        grep -qF '## Tạo file output' "$f" || b="$b $a.md thiếu Tạo file output;"
-        grep -qF 'cp <template>' "$f" || b="$b $a.md Tạo file output thiếu cp template;"
-        grep -qF 'Ghi hộ:' "$f" || b="$b $a.md thiếu đường lui Ghi hộ;"
-        grep -qF 'NEXT' "$f" || b="$b $a.md Đầu vào thiếu NEXT;"
+        grep -qF 'NEXT' "$f" || b="$b $a.md thiếu NEXT;"
     done
-    for a in analyst qc-engineer implementer qc-engineer reviewer; do
-        grep -qF 'bộ test/lint đầy đủ' "$AG/$a.md" || b="$b $a.md thiếu cấm bộ test/lint đầy đủ;"
+    for a in analyst qc-engineer implementer reviewer; do
         grep -qF 'BR-14' "$AG/$a.md" || b="$b $a.md thiếu BR-14;"
+        grep -qF 'bộ test/lint đầy đủ' "$AG/$a.md" || b="$b $a.md thiếu cấm bộ test/lint đầy đủ;"
     done
     grep -qF 'Chỉ `verifier`' "$AG/verifier.md" || b="$b verifier.md thiếu chỉ verifier chạy bộ test/lint;"
     grep -qF 'BR-14' "$AG/verifier.md" || b="$b verifier.md thiếu BR-14;"
-    grep -A15 '^## Không làm' "$AG/verifier.md" | grep -qF 'Không chạy **bộ test/lint đầy đủ**' && b="$b verifier.md không được cấm bộ test/lint đầy đủ cho chính verifier;"
     prep agent-handoff-sections "$b"
 
     # 22 (S1) TS-29: ma trận + chủ file chỉ giao cho 5 agent; bảng Agent đúng 6 dòng.
@@ -528,8 +536,8 @@ EOF
         old="planner technical-consultant doc-writer housekeeper ui-ux-engineer solution-architect tech-lead qc-manager security-auditor"
         for a in $five; do [ -f "$AG/$a.md" ] || b="$b thiếu agents/$a.md;"; done
         for a in $old; do [ -f "$AG/$a.md" ] && b="$b còn agents/$a.md;"; done
-        n=$(find "$AG" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l | tr -d ' \r')
-        [ "$n" = 5 ] || b="$b agents/ có $n file .md (cần 5);"
+        n=$(find "$AG" -maxdepth 1 -name '*.md' ! -name '_*.md' 2>/dev/null | wc -l | tr -d ' \r')
+        [ "$n" = 5 ] || b="$b agents/ có $n file .md (cần 5, không tính _*.md);"
         [ -f "$AG/models.conf" ] || b="$b thiếu models.conf;"
         grep -E '^agent\.(planner|technical-consultant|doc-writer|housekeeper|ui-ux-engineer|solution-architect|tech-lead|qc-manager|security-auditor)\.' "$SC" >/dev/null && b="$b scope.conf còn khối agent cũ;"
         G="$SK/sj96-workflow-setup/generated"
@@ -607,9 +615,8 @@ EOF
         done <<EOF
 $(tr -d '\r' < "$FC" | awk -F'|' 'NF == 11 && $0 !~ /^[ \t]*#/ && $0 !~ /^pipeline\./ {
   for (i = 1; i <= 4; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
-  if ($4 != "") ag[$1, $4] = 1
+  if ($4 != "") { k = $1 "\034" $4; if (!(k in seen)) { seen[k]=1; plist[$1] = plist[$1] " " $4 } }
 } END {
-  for (k in ag) { split(k, x, SUBSEP); plist[x[1]] = plist[x[1] " " x[2] }
   for (p in plist) print p "|" substr(plist[p], 2)
 }')
 EOF
@@ -837,7 +844,7 @@ setup_count_copy_files() {  # $1 = HOME, $2 = tool
 setup_count_claude_md() {  # $1 = HOME
     link="$1/.claude/agents/workflow"
     [ -e "$link" ] || { printf '0'; return; }
-    find -L "$link" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' \r'
+    find -L "$link" -maxdepth 1 -type f -name '*.md' ! -name '_*.md' 2>/dev/null | wc -l | tr -d ' \r'
 }
 
 setup_hrun_code() { printf '%s' "$1" | sed -n 's/^exit=//p' | tail -n 1; }
@@ -2971,10 +2978,15 @@ expect guard_paths "j01 exit=2 json"
 section agents
 # ---------- agents-sync: nguồn skills/sj96-workflow-setup/agents → skills/sj96-workflow-setup/generated/cursor + skills/sj96-workflow-setup/generated/codex ----------
 write_agent() {  # $1 = root, $2 = tên, $3 = model, $4 = description
-    printf -- '---\nname: %s\ndescription: %s\nmodel: %s\nskills:\n  - sk-a\n  - sk-b\nhooks:\n  PreToolUse:\n    - matcher: "Read|Edit"\n      hooks:\n        - type: command\n          command: '"'"'sh ~/x/guard-scope.sh --agent %s'"'"'\n---\n\nThân của %s: "trích" \ hết.\n\n' "$2" "$4" "$3" "$2" "$2" > "$1/skills/sj96-workflow-setup/agents/$2.md"
+    printf -- '---\nname: %s\ndescription: %s\nmodel: %s\nskills:\n  - sk-a\n  - sk-b\n---\n\nThân của %s: "trích" \ hết.\n\n' "$2" "$4" "$3" "$2" > "$1/skills/sj96-workflow-setup/agents/$2.md"
+}
+agents_copy_hook_inc() {  # $1 = root fixture — agents-sync gắn hook từ _guard-scope-hook.inc
+    ROOT_AG=$(cd "$HERE/../../.." && pwd)
+    cp "$ROOT_AG/skills/sj96-workflow-setup/agents/_guard-scope-hook.inc" "$1/skills/sj96-workflow-setup/agents/"
 }
 s_agents() {
     r="$2/ag"; mkdir -p "$r/skills/sj96-workflow-setup/agents" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-workflow-setup/generated/codex"
+    agents_copy_hook_inc "$r"
     touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
     mkdir -p "$r/skills/sj96-work-pipeline"
     printf '# phạm vi
@@ -3031,16 +3043,14 @@ expect agents 'ERROR skills/sj96-workflow-setup/agents/bad-model.md: model'
 expect agents "ERROR skills/sj96-workflow-setup/agents/bad-model.md: description"
 expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: name 'khac'"
 expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: skill 'sk-z'"
-expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: thân file"
-expect agents "ERROR skills/sj96-workflow-setup/agents/rong.md: thân file rỗng"
-expect agents "ERROR skills/sj96-workflow-setup/agents/bad-model.md: vùng 'nope' trong agent.bad-model.write"
-expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: frontmatter thiếu hook PreToolUse"
-expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: thiếu agent.khac.read"
-expect agents "ERROR skills/sj96-workflow-setup/agents/rong.md: frontmatter thiếu hook"
-expect agents "STALE skills/sj96-workflow-setup/agents/c-def.md"
-expect agents "WRITE skills/sj96-workflow-setup/agents/c-def.md"
-expect agents "old=0 begin=1"
-expect agents "RESULT: FAIL (11 lỗi, chưa ghi gì)"
+    expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: thân file"
+    expect agents "ERROR skills/sj96-workflow-setup/agents/rong.md: thân file rỗng"
+    expect agents "ERROR skills/sj96-workflow-setup/agents/bad-model.md: vùng 'nope' trong agent.bad-model.write"
+    expect agents "ERROR skills/sj96-workflow-setup/agents/bad-name.md: thiếu agent.khac.read"
+    expect agents "STALE skills/sj96-workflow-setup/agents/c-def.md"
+    expect agents "WRITE skills/sj96-workflow-setup/agents/c-def.md"
+    expect agents "old=0 begin=1"
+    expect agents "RESULT: FAIL (9 lỗi, chưa ghi gì)"
 
 # Lỗi đã gặp: description mở đầu bằng ký tự đặc biệt YAML (# ? , & * ! | > % @ ` [ {) hoặc có ':' cuối lọt qua kiểm
 # → YAML của nguồn/bản sinh hỏng; description nhiều dòng (plain scalar có dòng nối thụt lề) bị cắt im lặng; agents-sync.sh
@@ -3048,6 +3058,7 @@ expect agents "RESULT: FAIL (11 lỗi, chưa ghi gì)"
 s_agents_desc() {
     r="$2/ad"; A="$r/skills/sj96-workflow-setup/agents"
     mkdir -p "$A" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-work-pipeline"
+    agents_copy_hook_inc "$r"
     touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
     printf 'zone.x = x/**\n' > "$r/skills/sj96-work-pipeline/scope.conf"
     n=0
@@ -3084,6 +3095,7 @@ expect agents_desc "echo-data=0"
 # Lỗi đã gặp (bản ps): đường dẫn repo có [ ] → Test-Path/Get-ChildItem hiểu là wildcard → "Không có ...".
 s_agents_bracket() {
     r="$2/b[1] x"; mkdir -p "$r/skills/sj96-workflow-setup/agents" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-work-pipeline"
+    agents_copy_hook_inc "$r"
     touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
     printf 'zone.x = x/**\nagent.a1.read = x\nagent.a1.write = x\n' > "$r/skills/sj96-work-pipeline/scope.conf"
     write_agent "$r" a1 sonnet 'Một agent'
@@ -3101,6 +3113,7 @@ expect agents_bracket "RESULT: PASS (0 file thay đổi)"
 s_agents_flow() {
     r="$2/af"; A="$r/skills/sj96-workflow-setup/agents"; G="$r/skills/sj96-workflow-setup/generated"
     mkdir -p "$A" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-work-pipeline"
+    agents_copy_hook_inc "$r"
     touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
     printf 'zone.x = x/**\nagent.analyst.read = x\nagent.analyst.write = x\nagent.qc-engineer.read = x\nagent.qc-engineer.write = x\nagent.verifier.read = x\nagent.verifier.write = x\n' > "$r/skills/sj96-work-pipeline/scope.conf"
     FL="$r/skills/sj96-work-pipeline/flow.conf"

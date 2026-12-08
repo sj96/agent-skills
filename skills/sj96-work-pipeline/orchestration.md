@@ -28,7 +28,7 @@ Cột Model áp dụng cho Claude Code (và mức suy luận Codex). Cursor: age
 | Feature | `analyst` ∥ `so-phuong-an`² → gộp | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) | task: `implementer` / `qc-engineer`; mỗi task xong → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` lượt cuối → `reviewer` |
 | Sửa lỗi | `analyst` → `implementer` hoặc `qc-engineer` (tái hiện, không ∥ tiếp nhận) | `analyst` (root cause + phạm vi) → `qc-engineer` → `analyst` (task; T1 = test tái hiện) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi task lớn/lõi | `verifier` → `reviewer` |
 | Refactor | `analyst` ∥ `so-phuong-an`² | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` lượt cuối → `reviewer` |
-| Automation | `analyst` ∥ `qc-engineer` (khám phá) | `qc-engineer` → `analyst` (task) | `qc-engineer`; mobile: một thiết bị — một agent | `verifier` → `reviewer` |
+| Automation | `analyst` ∥ `qc-engineer` (khám phá) | `qc-engineer` → `analyst` (task) | `implementer` / `qc-engineer`; mobile: một thiết bị — một agent | `verifier` → `reviewer` |
 | Thiết kế test | hồ sơ `docs/features/test-<slug>/`; `analyst` nếu chưa có `analysis.md` | `qc-engineer` (chia ∥ theo module, mỗi agent một file + dải TS-id) | — | `reviewer` · lăng kính `qc-manager` |
 | Tài liệu | `analyst` | `implementer` (dàn ý) → `qc-engineer` (acceptance review) → `analyst` (task) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | `implementer` → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` → `reviewer` |
 | Spike | `analyst` (mỗi phương án một phiên ∥, `option-<n>.md`; câu hỏi kiến trúc — file `docs/spikes/.../solution-architect.md`) → điều phối viên gộp | — | — | user |
@@ -51,8 +51,8 @@ Cột Model áp dụng cho Claude Code (và mức suy luận Codex). Cursor: age
 | Release | `analyst` (chốt phạm vi `Xong`) → `verifier` ∥ `qc-engineer` (regression) | `verifier` (Regression) → `implementer` (release notes); điều phối viên Go/No-go, triển khai⁴ | `reviewer` |
 | Phân tích | `analyst` ∥ quan sát¹ ∥ so phương án² → `analyst` (6.4 khi cần) | — (`analysis.md` đủ mục 1–13) | `reviewer` |
 | Review | `analyst` (1–3) ∥ điều phối viên chốt phạm vi → `reviewer` · lăng kính theo phạm vi ∥ | `reviewer` · lăng kính `tech-lead` (gộp, Kết luận) | `reviewer` → user xác nhận comment → điều phối viên đăng PR |
-| Kiểm thử | điều phối viên chốt build → `verifier` ∥ `qc-engineer` | `verifier` (Severity × Area) | `reviewer` |
-| Audit bảo mật | `reviewer` · lăng kính `security-auditor` (quét ∥ đọc code; S1 → báo ngay) | `reviewer` · lăng kính `security-auditor` | `reviewer` |
+| Kiểm thử | `analyst` (1–3) → điều phối viên chốt build → `verifier` ∥ `qc-engineer` | `verifier` (Severity × Area); `analyst` (kế hoạch tổng khi brief) | `reviewer` |
+| Audit bảo mật | `analyst` (1–3) → `reviewer` · lăng kính `security-auditor` (quét ∥ đọc code; S1 → báo ngay) | `reviewer` · lăng kính `security-auditor`; `analyst` (kế hoạch tổng) | `reviewer` |
 | Lập kế hoạch | `analyst` (hạng mục, ước lượng) ∥ spike khi cần | `analyst` (toàn bộ `report.md`) → user duyệt → cập nhật `docs/work-plan.md` | `reviewer` |
 
 Ma trận trên khớp **hai chiều** với `flow.conf` (người làm ∈ 5 agent; lăng kính không tính vào tập agent làm việc của pipeline).
@@ -186,7 +186,7 @@ File review theo `templates/review.md`. S2 chỉ giữ khi user chấp nhận tr
 3. Thêm: đường dẫn project + feature, task/scenario ID, ràng buộc user, task song song + file của chúng. **Không** dán nội dung file — trỏ đường dẫn/mục.
 4. Review: `Lăng kính: <ID>[, …]` hoặc `Cổng: reviewer-plan|reviewer-done`.
 5. **Không chép hộ** output agent (BR-15): agent tự `Write` hoặc `cp` template + `Edit`. **Đường lui:** host chặn cả hai → agent trả nguyên văn + lý do; điều phối viên ghi hộ, handoff có `Ghi hộ: điều phối viên <yyyy-mm-dd> (host chặn)` — không áp dụng khi chỉ bị `guard-scope` vùng.
-6. **Cấm** giao việc cho agent ngoài 5 agent khi công cụ có agent (`subagent_type` / tên agent ∈ 6).
+6. **Cấm** giao việc sản xuất cho agent **ngoài 5 agent** khi công cụ đã cài bộ skill (`subagent_type` ∈ `analyst`|`implementer`|`qc-engineer`|`verifier`|`reviewer`).
 
 Thiếu field lựa chọn mục 2 (`Kiểm bằng`, `Thư mục spike`, …) mà `next` báo `field:<tên>` → giao `analyst` ghi field đó (R31).
 
@@ -194,7 +194,7 @@ Thiếu field lựa chọn mục 2 (`Kiểm bằng`, `Thư mục spike`, …) m�
 
 | Công cụ | Agent cài ở | Gọi agent |
 |---|---|---|
-| Claude Code | `~/.claude/agents/workflow/` + hook | `subagent_type:` một trong 6 tên |
+| Claude Code | `~/.claude/agents/workflow/` + hook | `subagent_type:` một trong 5 agent |
 | Cursor | `~/.cursor/agents/` | "dùng agent `<tên>` để …" |
 | Codex | `~/.codex/agents/` | tương tự |
 | OpenCode | `~/.config/opencode/agents/` | `@<tên>` |
@@ -204,8 +204,8 @@ Thiếu field lựa chọn mục 2 (`Kiểm bằng`, `Thư mục spike`, …) m�
 Công cụ không song song agent: giữ thứ tự `waves`/`next`, chạy lần lượt.
 
 **Chế độ vai trò** (agent chưa cài):
-- Subagent chung: brief = thân `agents/<một trong 6>.md` + dòng `NEXT`.
-- Không subagent: session đọc lần lượt **6 file** vai, mở đầu "Vai: `analyst`"…; review vẫn ghi `reviews/<lăng kính>.md` qua vai `reviewer`.
+- Subagent chung: brief = thân `agents/<một trong 5>.md` + dòng `NEXT`.
+- Không subagent: session đọc lần lượt **5 file** vai, mở đầu "Vai: `analyst`"…; review vẫn ghi `reviews/<lăng kính>.md` qua vai `reviewer`.
 - Báo user cài `sj96-workflow-setup` nếu công cụ hỗ trợ.
 
 `reviewer` làm theo `sj96-expert-review`. Sửa agent: chỉ `agents/<tên>.md` + `models.conf`, rồi `agents-sync`; không sửa tay `generated/`.

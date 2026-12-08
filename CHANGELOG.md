@@ -7,6 +7,36 @@ Phiên bản hiện tại nằm ở `skills/sj96-workflow-setup/VERSION` — m�
 Chỉ khi user yêu cầu release mới lên `1.0.0`; sau đó theo SemVer (sửa lỗi → patch, thêm tính năng tương thích → minor, phá tương thích → major).
 Mỗi mục ghi **Added** (tạo), **Changed** (sửa), **Removed** (xoá), kèm lý do (yêu cầu của user hoặc lesson).
 
+## [0.0.10] — 2026-12-08
+
+### Added
+- **`reference/pipeline-chooser.md`** — bảng chọn pipeline tách khỏi `sj96-work-pipeline/SKILL.md` (conformance/process-pipelines đối chiếu tại đây).
+- **`agents/_guard-scope-hook.inc`** — hook `guard-scope` dùng chung; `agents-sync` gắn vào frontmatter 5 agent.
+
+### Changed
+- **`sj96-work-pipeline/SKILL.md`** — rút gọn mục chọn pipeline; trỏ chooser + orchestration.
+- **`sj96-test-design`** — quy tắc spec/tag trỏ `sj96-gauge-automation` (lint là nguồn ép buộc).
+- **`conformance.sh`** — sửa awk `flow-conf-matrix` (Windows); Dọn dẹp checkpoint đọc pipeline-chooser.
+
+### Fixed
+- **`agents-sync` + `_guard-scope-hook.inc`** — file hook kết thúc bằng newline (tránh dính `---` frontmatter, body rỗng).
+- **`orchestration.md`** — ma trận `Automation`/`Kiểm thử`/`Audit bảo mật` khớp `flow.conf`.
+- **`conformance.sh`** — fixture `agents*` copy `_guard-scope-hook.inc`; kỳ vọng lỗi hook nguồn bỏ (hook gắn bởi sync).
+
+Nguồn: hoàn tất việc còn lại sau rà soát skill/agent 2026-12-08.
+
+## [0.0.9] — 2026-12-08
+
+### Added
+- **`agents/_shared.md`** — luật chung brief/handoff/BR-14–15/Tạo file; 5 agent chỉ giữ phần phán đoán theo vai.
+
+### Changed
+- **Rút gọn agent + `AGENTS.md`** — bỏ lặp luật đã có trong `pipeline-check`, hook, `conformance.sh`; trỏ skill/orchestration.
+- **`agents-sync`** — bỏ qua `agents/_*.md` (fragment, không phải agent).
+- **Conformance** — kiểm `_shared.md`; đếm agent bỏ `_*.md`; Claude workflow link không tính fragment.
+
+Nguồn: user yêu cầu rà soát skill/agent gọn, luật máy hoá 2026-12-08.
+
 ## [0.0.8] — 2026-12-08
 
 ### Changed

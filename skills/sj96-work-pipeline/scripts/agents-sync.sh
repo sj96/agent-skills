@@ -63,6 +63,18 @@ skills() {  # $1 = file → danh sách skill, mỗi dòng một tên
         on && /^[ \t]+-[ \t]+/ { s = $0; sub(/^[ \t]+-[ \t]+/, "", s); sub(/[ \t]+$/, "", s); print s }' "$1"
 }
 
+HOOKINC=$src/_guard-scope-hook.inc
+
+fm_merge_hook() {  # $1 = agent → ghi frontmatter đã gắn hook từ _guard-scope-hook.inc vào $T/fm
+    awk '/^disallowedTools:/ { skip = 1; next }
+        /^hooks:/ { skip = 1; next }
+        skip && /^  / { next }
+        skip && /^[^ \t]/ { skip = 0 }
+        { print }' "$T/fm" > "$T/fm.nohook"
+    sed "s/__AGENT__/$1/g" "$HOOKINC" >> "$T/fm.nohook"
+    mv "$T/fm.nohook" "$T/fm"
+}
+
 body() {  # $1 = file → thân sau frontmatter, bỏ dòng trống đầu/cuối
     awk 'NR == 1 { next } !done && $0 == "---" { done = 1; next } done { l[++n] = $0 }
         END { a = 1; while (a <= n && l[a] ~ /^[ \t]*$/) a++
@@ -169,6 +181,7 @@ fi
 for f in "$src"/*.md; do
     [ -f "$f" ] || continue
     base=$(basename "$f" .md)
+    case "$base" in _*) continue ;; esac
     rel="$SRCREL/$base.md"
     tr -d '\r' < "$f" > "$T/src.md"
     name=$(fm "$T/src.md" name); desc=$(fm "$T/src.md" description); model=$(fm "$T/src.md" model)
@@ -190,8 +203,10 @@ for f in "$src"/*.md; do
         list="$list${list:+, }\`$s\`"
     done
     awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } 1' "$T/src.md" > "$T/fm"
+    [ -f "$HOOKINC" ] || err "thiếu $SRCREL/_guard-scope-hook.inc"
+    fm_merge_hook "$name"
     { grep -q '^  PreToolUse:' "$T/fm" && grep -qF 'guard-scope.sh' "$T/fm" && grep -qF -- "--agent $name'" "$T/fm"; } ||
-        err "$rel: frontmatter thiếu hook PreToolUse gọi guard-scope.sh --agent $name (xem agent có sẵn)"
+        err "$rel: frontmatter thiếu hook PreToolUse gọi guard-scope.sh --agent $name"
     : > "$T/block"
     if [ -f "$scope" ]; then
         AGENT=$name SCOPE=$scope awk "$SCOPEBLK" < /dev/null > "$T/block"
@@ -208,7 +223,7 @@ for f in "$src"/*.md; do
     [ -s "$T/body" ] || err "$rel: thân file rỗng (Cursor bỏ qua agent không có thân)"
     if [ -s "$T/flow" ]; then printf '\n' >> "$T/body"; cat "$T/flow" >> "$T/body"; fi
     if [ -s "$T/block" ]; then printf '\n' >> "$T/body"; cat "$T/block" >> "$T/body"; fi
-    { awk 'NR == 1 { print; next } { print } $0 == "---" { exit }' "$T/src.md"; printf '\n'; cat "$T/body"; } > "$T/out/$SRCREL/$base.md"
+    { printf '%s\n' '---'; cat "$T/fm"; printf '%s\n' '---' ''; cat "$T/body"; } > "$T/out/$SRCREL/$base.md"
     grep -q "'''" "$T/body" && err "$rel: thân file không được chứa ''' (phá chuỗi TOML)"
     note=""
     [ -n "$list" ] && note="> Trước khi làm, đọc skill: $list (\`<thư mục skill đã cài>/<tên>/SKILL.md\`)."

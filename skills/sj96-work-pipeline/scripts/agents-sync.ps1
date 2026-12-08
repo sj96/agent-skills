@@ -88,6 +88,21 @@ function FmSkills($fm) {
     return , $out
 }
 
+function Merge-FmHook($fm, $agent) {
+    $hookInc = Join-Path $src "_guard-scope-hook.inc"
+    if (-not (Test-Path -LiteralPath $hookInc)) { Err "thiếu $SrcRel/_guard-scope-hook.inc"; return , $fm }
+    $out = @(); $skip = $false
+    foreach ($l in $fm) {
+        if ($l -match '^disallowedTools:' -or $l -match '^hooks:') { $skip = $true; continue }
+        if ($skip -and $l -match '^  ') { continue }
+        if ($skip -and $l -match '^[^ \t]') { $skip = $false }
+        if (-not $skip) { $out += $l }
+    }
+    $hook = ([IO.File]::ReadAllText($hookInc, $Utf8) -replace "`r", "" -replace '__AGENT__', $agent).TrimEnd()
+    foreach ($hl in $hook.Split("`n")) { $out += $hl }
+    return , $out
+}
+
 $scope = Join-Path $root "skills\sj96-work-pipeline\scope.conf"
 $scopeMap = @{}; $zones = @{ code = 1 }
 if (Test-Path -LiteralPath $scope) {
@@ -189,6 +204,7 @@ $files = @(Get-ChildItem -LiteralPath $src -Filter *.md -File)
 [Array]::Sort([string[]]($files | ForEach-Object { $_.Name }), $files, [StringComparer]::Ordinal)
 foreach ($f in $files) {
     $base = $f.BaseName
+    if ($base.StartsWith("_")) { continue }
     $rel = "$SrcRel/$base.md"
     $parts = Get-Front (Read-Lines $f.FullName)
     $name = FmVal $parts.fm "name"; $desc = FmVal $parts.fm "description"; $model = FmVal $parts.fm "model"
@@ -210,9 +226,10 @@ foreach ($f in $files) {
         if (-not (Test-Path -LiteralPath (Join-Path $root "skills\$s\SKILL.md"))) { Err "$rel`: skill '$s' không có trong skills/" }
         $list += "``$s``"
     }
-    $fmText = $parts.fm -join "`n"
-    if (-not (($parts.fm -contains "  PreToolUse:") -and $fmText.Contains("guard-scope.sh") -and $fmText.Contains("--agent $name'"))) {
-        Err "$rel`: frontmatter thiếu hook PreToolUse gọi guard-scope.sh --agent $name (xem agent có sẵn)"
+    [string[]]$mergedFm = Merge-FmHook $parts.fm $name
+    $fmText = $mergedFm -join "`n"
+    if (-not (($mergedFm -contains "  PreToolUse:") -and $fmText.Contains("guard-scope.sh") -and $fmText.Contains("--agent $name'"))) {
+        Err "$rel`: frontmatter thiếu hook PreToolUse gọi guard-scope.sh --agent $name"
     }
     $block = @()
     if (Test-Path -LiteralPath $scope) {
@@ -235,7 +252,7 @@ foreach ($f in $files) {
     [string[]]$body = $hand
     if ($flowBlock.Count) { [string[]]$body = @($body) + @("") + @($flowBlock) }
     if ($block.Count) { [string[]]$body = @($body) + @("") + @($block) }
-    $out["$SrcRel/$base.md"] = ((@("---") + $parts.fm + @("---", "") + $body) -join "`n") + "`n"
+    $out["$SrcRel/$base.md"] = ((@("---") + $mergedFm + @("---", "") + $body) -join "`n") + "`n"
     if (($body -join "`n").Contains("'''")) { Err "$rel`: thân file không được chứa ''' (phá chuỗi TOML)" }
     $note = @()
     if ($list.Count) { $note = @("> Trước khi làm, đọc skill: $($list -join ', ') (``<thư mục skill đã cài>/<tên>/SKILL.md``).", "") }

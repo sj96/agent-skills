@@ -7,7 +7,7 @@
 
 check_pipelines() {
     W=$(cd "$HERE/.." && pwd); SK=$(cd "$W/.." && pwd); AG="$SK/sj96-workflow-setup/agents"
-    O="$W/orchestration.md"; SC="$W/scope.conf"; S="$W/SKILL.md"
+    O="$W/orchestration.md"; SC="$W/scope.conf"; S="$W/SKILL.md"; CH="$W/reference/pipeline-chooser.md"
     qrow() { grep -F "| $2 |" "$1" | head -n 1; }                     # dòng bảng có ô = $2
     qhas() { case $1 in *"$2"*) return 0 ;; esac; return 1; }
     qwrites() { grep -E "^agent\.$1\.write *=" "$SC" | sed 's/.*=//' | tr ',' '\n' | tr -d ' \r' | grep -qx "$2"; }
@@ -47,13 +47,15 @@ $LIST
 EOF
     qrep files "$b"
 
-    # 2 SKILL.md: bảng chọn pipeline có dòng **<giá trị>** trỏ đúng file + tiền tố slug có trong mục slug hồ sơ.
+    # 2 pipeline-chooser.md: bảng có dòng **<giá trị>** trỏ đúng file; SKILL.md trỏ chooser; slug trong chooser hoặc SKILL.
     b=""
+    grep -qF 'pipeline-chooser.md' "$S" || b="$b SKILL.md chưa trỏ reference/pipeline-chooser.md;"
+    [ -f "$CH" ] || b="$b thiếu reference/pipeline-chooser.md;"
     while IFS='|' read -r f v p k prod who; do
-        r=$(qrow "$S" "**$v**")
-        [ -n "$r" ] || { b="$b SKILL.md thiếu dòng **$v**;"; continue; }
-        qhas "$r" "pipelines/$f.md" || b="$b SKILL.md dòng $v không trỏ pipelines/$f.md;"
-        grep -F 'Slug hồ sơ' "$S" | grep -qF "\`$p" || b="$b SKILL.md mục slug thiếu $p;"
+        r=$(qrow "$CH" "**$v**")
+        [ -n "$r" ] || { b="$b pipeline-chooser thiếu dòng **$v**;"; continue; }
+        qhas "$r" "pipelines/$f.md" || b="$b pipeline-chooser dòng $v không trỏ pipelines/$f.md;"
+        grep -F 'Slug' "$CH" "$S" 2>/dev/null | grep -qF "\`$p" || b="$b slug thiếu tiền tố $p;"
     done <<EOF
 $LIST
 EOF
@@ -135,7 +137,7 @@ EOF
     for a in analyst implementer qc-engineer verifier reviewer; do
         [ -f "$AG/$a.md" ] || b="$b thiếu agents/$a.md;"
     done
-    n=$(ls "$AG"/*.md 2>/dev/null | wc -l | tr -d ' ')
+    n=$(find "$AG" -maxdepth 1 -name '*.md' ! -name '_*.md' 2>/dev/null | wc -l | tr -d ' ')
     [ "$n" -ge 5 ] || b="$b agents/ ít hơn 5 file;"
     [ -f "$SK/sj96-expert-review/roles/security-auditor.md" ] || b="$b thiếu playbook roles/security-auditor.md;"
     grep -qF '`security-auditor`' "$SK/sj96-expert-review/SKILL.md" || b="$b expert-review SKILL.md chưa có lăng kính security-auditor;"

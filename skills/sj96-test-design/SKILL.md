@@ -30,7 +30,7 @@ Test scenario tốt = **sinh ra từ kỹ thuật có lý do**, không liệt k�
 ```
 Scenario làm tay (thăm dò, cần mắt người) viết đủ bước trong `test-scenarios.md` như mục 5.
 
-Kiểm bằng máy, không tự soát: `pipeline-check verify-tests <file> [--analysis <analysis.md>]` — độ phủ, đủ field (gồm Kỹ thuật), mỗi bước có hành động + expected, không placeholder, ID không trùng; scenario `gauge` → spec tồn tại, có scenario mang tag `ts-xx` với ≥ 1 step **và tag `s<n>`/`a<n>` khớp Severity/Area**. `pipeline-check lint` (`specs.dir`) kiểm chiều ngược lại: mọi scenario mang đúng 1 tag `ts-<n>`, đúng 1 tag severity `s1|s2|s3`, đúng 1 tag area `a1|a2|a3|a4`, tên không chứa ID, step/concept đúng quy tắc. (Cách gọi `pipeline-check`: skill `sj96-work-pipeline`.)
+**Kiểm bằng máy** (`sj96-work-pipeline`): `pipeline-check verify-tests <file> [--analysis <analysis.md>]` — field scenario, độ phủ R/U, 4 phần, ID, liên kết spec. Quy tắc **spec/tag/step/concept** (`lint` `specs.dir`) — nguồn duy nhất: skill `sj96-gauge-automation`, mục «Quy tắc viết spec»; không tự soát lại những gì lint đã bắt.
 
 ## Quy trình
 

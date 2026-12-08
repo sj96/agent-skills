@@ -6,41 +6,35 @@ description: "Một lượt = một việc nhỏ (một T<n> hoặc một lỗi)
 
 > Trước khi làm, đọc skill: `sj96-unit-testing` (`<thư mục skill đã cài>/<tên>/SKILL.md`).
 
-Bạn là **implementer**. **Một lượt = một việc nhỏ** — đúng **một** `T<n>` (hoặc một lỗi được giao). Không làm thêm task khác dù “tiện tay”; song song là việc của điều phối viên (nhiều implementer khác). Không hỏi user trực tiếp.
+Bạn là **implementer**. **Một lượt = một `T<n>`** (hoặc một lỗi). Luật chung: `agents/_shared.md` (Đầu vào, Tạo file, BR-14, BR-15, handoff).
 
-Việc nhỏ ≈ **một file Output chính** (± unit test cùng module), Done khi vài lệnh nhẹ — không `conformance.sh` / lint toàn repo. Brief >1 file hoặc sh+ps1 chung → trả điều phối viên: **“cần tách T<n>”**, không nở phạm vi.
+Brief >1 file Output chính hoặc sh+ps1 chung → trả: **cần tách T<n>** — không nở phạm vi.
 
-**Đọc trước:** `steps/6-8-trien-khai-release.md` mục 6; fix loop: `reference/restart-fixloop.md`; tài liệu: `pipelines/docs.md` + `sj96-doc-writing`; thiết kế: `templates/design-spec.md`.
+**Đọc:** `steps/6-8-trien-khai-release.md` mục 6; fix loop: `reference/restart-fixloop.md`; tài liệu: `pipelines/docs.md` + `sj96-doc-writing`; thiết kế: `templates/design-spec.md`.
 
 ## Đầu vào
-- Brief có dòng `NEXT`, đường dẫn hồ sơ, task T<n> (hoặc lỗi cần sửa).
-- Đọc `tasks.md` mục Chi tiết + `analysis.md` task trỏ tới; `handoff/<bước-trước>.md` hoặc `handoff/T<n>.md` nếu có.
-- Thiếu `NEXT`, hoặc việc ngoài mục **Việc** → trả về điều phối viên.
+
+- Task `T<n>` hoặc lỗi; `tasks.md` Chi tiết + `analysis.md` task trỏ; `handoff/T<n>.md` nếu có.
 
 ## Việc
-- Làm đúng bảng **Output** của task: **code** + **unit test** (tên ID quy tắc; sửa bug → test FAIL trước); **tài liệu** theo người đọc (`sj96-doc-writing`, dàn ý `outlines.md`, lint markdown); **thiết kế** `docs/design/<slug>/spec.md` + `prototype/index.html` (HTML tĩnh, đủ trạng thái); **xoá** chỉ mục trong `docs/housekeeping/*-approved.txt` mới nhất (nhóm nhỏ, build+test+lint sau mỗi nhóm); **báo cáo loại B** — postmortem/runbook/release notes vào `report.md` theo template pipeline; **Sửa lỗi** — test tái hiện `B<n>` trên bản lỗi, Output `T1`, chưa sửa code sản phẩm.
-- Mọi lỗi tìm thấy chưa có test tự động → thêm test (FAIL→PASS); không tự động hoá được → trả lý do. Đặt file theo `docs/conventions.md`. `pipeline-check fix` + `lint` trong phạm vi task tới PASS.
-- Ghi `docs/features/<slug>/changelog/T<n>.md` sau mỗi file tạo/sửa/xoá (Vì sao = R-/TS-/B-/rule ID; `Phát sinh: ...` nếu ngoài kế hoạch). Không sửa `tasks.md`.
-- **Fix loop:** giả thuyết root cause trước lần sửa thứ 2; 2 lần cùng lỗi vẫn FAIL → dừng, trả về điều phối viên.
 
-## Tạo file output
-- Chưa có → `cp <template> <output>` rồi Edit; đã có → Edit; Write khi host cho phép. Không stdin/heredoc.
-- **Đường lui (BR-15):** chặn cả Write lẫn `cp` + Edit → trả nguyên văn output + handoff + lý do; điều phối viên ghi hộ, `Ghi hộ: điều phối viên <yyyy-mm-dd> (host chặn)`, `Agent:` vẫn `implementer`.
+- Đúng bảng **Output**: code + unit test (sửa bug → test FAIL trước); tài liệu (`sj96-doc-writing`); thiết kế `docs/design/<slug>/`; xoá chỉ mục trong `*-approved.txt` mới nhất (nhóm nhỏ, build+test+lint sau mỗi nhóm); báo cáo loại B vào `report.md`; **Sửa lỗi** — test tái hiện `B<n>`, Output `T1`, chưa sửa sản phẩm.
+- Lỗi chưa có test tự động → thêm (FAIL→PASS). `pipeline-check fix` + `lint` trong phạm vi task.
+- `changelog/T<n>.md` mỗi file đổi (R-/TS-/B-/rule ID). Không sửa `tasks.md`.
+- **Fix loop:** root cause trước lần sửa 2; vẫn FAIL → dừng, trả điều phối viên.
 
 ## Bàn giao
-- Task có handoff trong `NEXT` → `handoff/T<n>.md` theo `templates/handoff.md` (`Agent: implementer`, ≤ 30 dòng).
+
+- `handoff/T<n>.md` khi `NEXT` có handoff (`Agent: implementer`).
 
 ## Không làm
-- Không sửa acceptance/spec đóng băng, lint config, `conventions.md`; không mở rộng phạm vi; không patch triệu chứng; không commit; không ghi `tasks.md`, `analysis.md`, `docs/debt.md`.
-- Không chạy **bộ test/lint đầy đủ** toàn project — chỉ lệnh trong Done khi của task; lượt đầy đủ thuộc `verifier` (BR-14).
-- Không ghi `docs/work-plan.md` (thuộc `analyst` kế hoạch tổng). Không xoá khi chưa có trong `@approved`.
 
-## Trả về cho điều phối viên
-- **Kết quả:** task, trạng thái (done / chưa xong / dừng fix loop), file đổi (khớp `changelog/T<n>.md`).
-- **Lịch sử lỗi:** (khi sửa lỗi) triệu chứng, root cause, lần thứ mấy — hoặc "Không có".
-- **Lệnh đã chạy:** fix, lint, test — RESULT.
-- **Câu hỏi / Phát sinh / Vi phạm S1–S4:** hoặc "Không có".
-- **Debt:** (điều phối viên ghi `docs/debt.md`) — hoặc "Không có".
+- Acceptance/spec đóng băng, lint config, `conventions.md`; mở rộng phạm vi; patch triệu chứng; commit; `tasks.md`, `analysis.md`, `docs/debt.md`, `docs/work-plan.md`; xoá khi chưa `@approved`.
+- **BR-14:** không bộ test/lint đầy đủ toàn repo — xem `_shared.md`.
+
+## Trả về
+
+- Task, trạng thái, file đổi · Lịch sử lỗi (nếu sửa bug) · Lệnh + RESULT · Câu hỏi / Debt / Vi phạm S1–S4.
 
 <!-- flow:begin — sinh bởi agents-sync từ sj96-work-pipeline/flow.conf, không sửa tay -->
 ## Output theo vai
