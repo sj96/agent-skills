@@ -12,6 +12,8 @@ Mục tiêu:
 
 Làm **một lần** cho mỗi project. Mọi feature sau dùng lại.
 
+**Ai làm:** điều phối viên (session chính) chạy skill này từ đầu tới checkpoint — `docs/conventions.md`, `docs/pipeline.conf`, `AGENTS.md` là vùng khoá, agent không ghi được. Chỉ khi cần quét code base của project có sẵn mới giao agent `analyst` viết `docs/init-gap-report.md` (mục "Báo cáo thiếu sót" bên dưới); không giao việc khởi tạo cho agent nào khác.
+
 ## Kết quả
 
 ```
@@ -136,7 +138,7 @@ Project đã phát triển mà không init từ đầu thì **luật của dự 
 Chỉ đọc đủ để kết luận (manifest, cấu hình, tài liệu, mẫu file, `git log --oneline` có lọc) — không đọc source hàng loạt.
 
 ### Báo cáo thiếu sót → `docs/init-gap-report.md`
-Theo `templates/gap-report.md`. Mỗi hạng mục sj96-project-init cần (conventions, lint, test, cấu trúc, tài liệu feature, README feature, knowledge, changelog, AGENTS.md): **hiện có gì** (kèm nguồn) → **thiếu gì** → **bù bằng gì** (knowledge nào của dự án) → **khi nào**:
+Agent `analyst` viết `docs/init-gap-report.md` (vùng `initgap`) theo `templates/gap-report.md`; điều phối viên dùng báo cáo để viết quy ước, lint, `AGENTS.md`. Mỗi hạng mục sj96-project-init cần (conventions, lint, test, cấu trúc, tài liệu feature, README feature, knowledge, changelog, AGENTS.md): **hiện có gì** (kèm nguồn) → **thiếu gì** → **bù bằng gì** (knowledge nào của dự án) → **khi nào**:
 - **Ngay:** thứ mọi task sau đều cần — `conventions.md` (rút từ knowledge), `pipeline.conf` với lint đang chạy được, `AGENTS.md`, khung `docs/`.
 - **Khi chạm tới (lazy):** thứ đắt nếu làm toàn bộ — tài liệu feature cũ, README feature, test cho vùng chưa có test. Feature nào đụng vùng cũ thì task đó bổ sung cho **đúng vùng đó** (skill `sj96-work-pipeline` bước 1: ghi "Hiện trạng" trước khi đổi).
 - **Không làm / để user quyết:** đổi cấu trúc thư mục, đổi naming hàng loạt, thay công cụ team đang dùng.

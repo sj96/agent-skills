@@ -42,5 +42,6 @@ Lesson 2 cấp (`sj96-shared-knowledge`): grep `index.md` theo tag/triệu chứ
 - Skill ở `skills/sj96-<tên>/` (bố cục chuẩn của `npx skills`) (tiền tố `sj96-`, `name` = tên thư mục). Agent ở `sj96-workflow-setup/agents/` + `models.conf`; bản Cursor/Codex trong `generated/` **sinh bằng** `agents-sync` — không sửa tay.
 - Cài cho người dùng: `npx skills add sj96/agent-skills -g --all` + setup của `sj96-workflow-setup` (`README.md`). Bản clone: `install.ps1` / `install.sh`.
 - Sửa script → sửa cả `.ps1` lẫn `.sh` (riêng `guard-scope.sh` chỉ bản sh), `.ps1` giữ UTF-8 BOM, rồi chạy `sh skills/sj96-work-pipeline/tests/conformance.sh` (phải PASS).
+- Quy ước repo ở `docs/conventions.md`; hàng ngày `pipeline-check lint --project .` (scope **task**, mặc định); trước push / sau sửa script pipeline: thêm `lint --scope full` hoặc chạy `conformance.sh`. Windows: PATH phải có `C:\Program Files\Git\bin` (không dùng `Git\usr\bin`) để bản `.ps1` gọi được `sh`.
 - Mọi thay đổi ghi `CHANGELOG.md`. Phiên bản ở `sj96-workflow-setup/VERSION` = mục mới nhất của CHANGELOG. Chưa có yêu cầu release: mỗi lần đẩy lên GitHub tăng patch `0.0.x`; **chỉ khi user yêu cầu release** mới lên `1.0.0`. Commit/push/tag/release chỉ khi user yêu cầu.
 - Công cụ không tự nạp skill (vd Codex chưa cài skill): liệt kê `skills/` (hoặc thư mục skill đã cài), đọc `SKILL.md` của skill khớp việc rồi làm theo.

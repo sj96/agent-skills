@@ -14,9 +14,9 @@ Hồ sơ nhẹ (loại B): `docs/features/run-<slug>/` (vd `run-2.4.0-rc1`) — 
 | # | Bước | Làm gì | Ai |
 |---|---|---|---|
 | 1 | Chốt lượt chạy | **Một build** (phiên bản, commit, artifact), môi trường, thiết bị/trình duyệt (nhiều thiết bị → hỏi user), bộ scenario (file, tag, severity) → **checkpoint** | điều phối viên |
-| 2 | Chạy | Scenario thủ công + Gauge theo tag; mỗi thiết bị một agent; FAIL chạy lại tối đa 2 lần để phân loại flaky — flaky vẫn ghi FAIL kèm ghi chú; mỗi kết quả có bằng chứng (output, screenshot, báo cáo JSON) | `verifier` ∥ `automation-engineer` |
+| 2 | Chạy | Scenario thủ công + Gauge theo tag; mỗi thiết bị một agent; FAIL chạy lại tối đa 2 lần để phân loại flaky — flaky vẫn ghi FAIL kèm ghi chú; mỗi kết quả có bằng chứng (output, screenshot, báo cáo JSON) | `verifier` ∥ `qc-engineer` |
 | 3 | Thống kê | Bảng Severity × Area với cột `PASS`, `FAIL`, `BLOCKED` (`sj96-test-design` mục 6); BLOCKED ghi cần gì | `verifier` |
-| 4 | Lỗi | Mỗi FAIL: scenario, output thật, mức S1–S4 → ticket (điều phối viên tạo khi user đồng ý) hoặc hạng mục pipeline Sửa lỗi (`planner`) | `verifier`, `planner` |
+| 4 | Lỗi | Mỗi FAIL: scenario, output thật, mức S1–S4 → ticket (điều phối viên tạo khi user đồng ý) hoặc hạng mục pipeline Sửa lỗi (`analyst` thêm vào `docs/work-plan.md`) | `verifier`, `analyst` |
 | 5 | Đề xuất | Go / No-go / Go có điều kiện, lý do, rủi ro còn lại → `report.md` | `verifier` |
 | 6 | Cổng | `reviewer-done` ĐẠT → `verify --stage report` → báo user | `reviewer` |
 

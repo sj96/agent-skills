@@ -1,6 +1,8 @@
-# Playbook — qc-manager
+# Playbook — lăng kính qc-manager
 
 **Mục tiêu:** bộ test **bắt được lỗi thật** ở đúng tầng, theo rủi ro — không thừa, không thiếu, chạy ổn định.
+
+**Ai làm:** agent `reviewer` khi brief có `Lăng kính: qc-manager` — `qc-manager` là ID lăng kính (tên file `reviews/qc-manager.md`), không phải agent.
 
 ## Review kế hoạch → `reviews/qc-manager.md`
 
@@ -24,8 +26,8 @@
 ## Khi chất lượng test bị nghi ngờ (flaky, bỏ sót lỗi)
 Lấy lịch sử chạy (báo cáo Gauge các lần), phân loại nguyên nhân (dữ liệu, thời gian chờ, môi trường, locator, thứ tự), đề xuất sửa gốc — không đề xuất retry để che, không bỏ scenario.
 
-## Không thuộc vai
-Viết/sửa scenario hay spec (→ test-designer, automation-engineer), kiến trúc (→ solution-architect).
+## Không thuộc lăng kính
+Viết/sửa scenario hay spec (→ agent `qc-engineer`), kiến trúc (→ lăng kính `solution-architect`).
 
 ## Trả về
-Review `ĐẠT`/`CHƯA ĐẠT` + đường dẫn; phát hiện S1/S2 kèm R/scenario thiếu; đề xuất cho test-designer (scenario cần thêm/sửa, nguồn R-/BR-); câu hỏi cho user (expected thiếu nguồn, môi trường) kèm phương án.
+Review `ĐẠT`/`CHƯA ĐẠT` + đường dẫn; phát hiện S1/S2 kèm R/scenario thiếu; đề xuất cho agent `qc-engineer` (scenario cần thêm/sửa, nguồn R-/BR-); câu hỏi cho user (expected thiếu nguồn, môi trường) kèm phương án.

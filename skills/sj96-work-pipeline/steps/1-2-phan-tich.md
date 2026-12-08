@@ -54,3 +54,21 @@ Trả lời rõ trước khi làm (ghi ở `analysis.md` mục 8):
 - Phần **không** đạt được trong lần này và lý do (giới hạn kiến trúc/hệ thống/logic/ảnh hưởng ở mục 6–7)
 
 → **Checkpoint:** trình bày ngắn cho user xác nhận: nhu cầu người dùng (U), điểm chính của kiến trúc → hệ thống → logic, ảnh hưởng sơ bộ, output đạt được và phần không đạt. Output sai người dùng là lỗi đắt nhất, sửa ở đây rẻ nhất.
+
+### Lựa chọn cách kiểm và dữ liệu cho `next`
+
+**Luật chọn mặc định (field `Kiểm bằng`):** thay đổi/lỗi ở **tầng code** (logic, script, thư viện) → `unit test`; **UI/UX + chức năng người dùng thấy** → `Gauge`. Áp cho bước tái hiện của Sửa lỗi và cột `Agent` của mọi task test (`unit test` → `implementer`; Gauge → pha thiết kế và step implementation do `qc-engineer` (spec trước freeze, step sau freeze)).
+
+**Khi nào điền field nào ở mục 2** (thiếu field mà bước kế cần → `next` trả `analyst` chọn qua cổng `field:<tên>`):
+
+| Field | Pipeline dùng |
+|---|---|
+| `Kiểm bằng` | Sửa lỗi |
+| `Thư mục spike` | Spike |
+| `File đích` | Tài liệu, Thiết kế test |
+| `Lăng kính` | Review |
+| `Khám phá`, `Nguồn scenario` | Automation |
+
+Giá trị hợp lệ: xem comment mục 2 trong `templates/feature-analysis.md`. `verify` chỉ kiểm giá trị khi field đã có — không bắt buộc mọi pipeline.
+
+**Người làm và bàn giao** (bước 1–2 của `analyst`): nhận việc theo dòng `NEXT` của `pipeline-check next <feature>` (brief trích nguyên dòng; việc khác mục "Việc" của agent → trả về). File output chưa có → `cp templates/feature-analysis.md docs/features/<slug>/analysis.md` rồi Edit (không đưa nội dung qua stdin/heredoc). Xong bước → ghi `handoff/1-2-phan-tich.md` theo `templates/handoff.md` (≤ 30 dòng, `Agent: analyst`, chạy lại thì ghi đè): quyết định, file đã ghi, điều agent sau cần biết (trỏ `file:mục`), câu hỏi mở.

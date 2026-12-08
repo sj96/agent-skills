@@ -1,7 +1,7 @@
 # Kế hoạch tổng — <tên project>
 
-<!-- Đặt tại docs/work-plan.md. Agent planner lập và cập nhật (điều phối viên gọi khi nhận việc mới, qua mỗi checkpoint,
-     khi bị chặn và khi xong). verify --stage plan kiểm: file tồn tại và có dòng bảng chứa nguyên slug của feature (vd `so-du`; `so-du-v2` không tính). -->
+<!-- Đặt tại docs/work-plan.md. Agent analyst lập và cập nhật — chỉ phiên được giao "kế hoạch tổng" trong brief (điều phối viên gọi khi nhận việc mới,
+     qua mỗi checkpoint, khi bị chặn và khi xong). verify --stage plan kiểm: file tồn tại và có dòng bảng chứa nguyên slug của feature (vd `so-du`; `so-du-v2` không tính). -->
 
 - **Cập nhật:** <YYYY-MM-DD> — <việc gì vừa đổi>
 - **Mục tiêu hiện tại:** <đợt này giao được gì cho người dùng>
@@ -11,7 +11,7 @@ Giai đoạn theo bước của pipeline (vd: `1. Phân tích`, `Review kế ho�
 
 | ID | Hạng mục | Pipeline | Slug | Giai đoạn | Phụ thuộc | Agent đang làm | Cổng review | Trạng thái | Việc tiếp theo |
 |---|---|---|---|---|---|---|---|---|---|
-| W1 | <xem số dư ở màn chính> | <Feature> | `<so-du>` | <5. Break task> | <—> | <analyst> | <architect ĐẠT · tech-lead CHƯA · qc — · reviewer-plan —> | <Đang làm> | <tech-lead review tasks.md> |
+| W1 | <xem số dư ở màn chính> | <Feature> | `<so-du>` | <5. Break task> | <—> | <analyst> | <lăng kính solution-architect ĐẠT · lăng kính tech-lead CHƯA · qc — · reviewer-plan —> | <Đang làm> | <tech-lead review tasks.md> |
 
 ## Thứ tự và phụ thuộc
 - <W2 (refactor-ví) phải xong trước W1 — mục 6.4 của W1: Cần thiết kế lại>

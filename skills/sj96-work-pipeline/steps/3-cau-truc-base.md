@@ -4,13 +4,15 @@
 
 ## 3. Xác định cấu trúc base
 
-**Thứ tự trong bộ agent:** sau checkpoint 1, `solution-architect` (mục 6.4) chạy song song với `analyst` (bảng ảnh hưởng, mức độ ảnh hưởng hệ thống, scenario hiện có bị ảnh hưởng — đầu vào bắt buộc của acceptance bước 4, nên `test-designer` chỉ bắt đầu khi phần này xong). Thiết kế cụ thể theo kết luận 6.4 làm khi 6.4 đã có (cùng lượt break task). ADR viết ở bước này là file kế hoạch — không ghi changelog của feature.
+**Người làm:** sau checkpoint 1, `analyst` làm **một lượt** cả mục 6.4 (+ ADR khi `Cần điều chỉnh`) lẫn phần ảnh hưởng (bảng ảnh hưởng, mức độ ảnh hưởng hệ thống, scenario hiện có bị ảnh hưởng — đầu vào bắt buộc của acceptance bước 4, nên `qc-engineer` chỉ bắt đầu khi bước này xong). Nhận việc theo dòng `NEXT` của `pipeline-check next <feature>` (brief trích nguyên dòng). Thiết kế cụ thể theo kết luận 6.4 làm khi 6.4 đã có (cùng lượt break task). ADR viết ở bước này là file kế hoạch — không ghi changelog của feature. File output đã có (`analysis.md`) → Edit; file mới → tạo bằng Write hoặc `cp <template> <output>` rồi Edit, không đưa nội dung qua stdin/heredoc. Lăng kính `solution-architect` chỉ là việc review của `reviewer` ở bước review kế hoạch.
+
+**Bàn giao:** xong bước → `analyst` ghi `handoff/3-cau-truc-base.md` theo `templates/handoff.md` (≤ 30 dòng, chạy lại thì ghi đè): kết luận 6.4, mức tổng, file đã ghi, điều `qc-engineer` cần biết (trỏ `analysis.md:7`), câu hỏi mở.
 
 - Đối chiếu thiết kế với mục "Lesson áp dụng" trong `analysis.md`.
 - **Quy ước** (kiến trúc chuẩn, thư mục, naming) **lấy từ `docs/conventions.md`** (chỉ đọc mục liên quan): đặt file theo bảng "Đặt code mới ở đâu", tuân chiều phụ thuộc ở mục Kiến trúc — không suy convention từ code. **Hiện trạng** của vùng sẽ đụng thì lấy từ code base (đã đọc ở bước 1, mục 6 "Hiện tại"); đọc thêm chỉ khi thiết kế cần chi tiết chưa có.
 - Code: chỉ đọc code cần cho thiết kế (module tái sử dụng được, interface sẽ gọi — dùng code index/codegraph nếu agent có). Biến mục 6 (kiến trúc → hệ thống → logic) thành thiết kế cụ thể: cấu trúc file/module, interface, data model. Thiết kế cần thứ conventions chưa quy định → ghi "Phát sinh", đề xuất user bổ sung conventions.
 - Tài liệu: dựng khung mục lục/heading trước khi viết nội dung.
-- **Đánh giá kiến trúc tổng thể trước khi thiết kế** (`analysis.md` mục 6.4, agent `solution-architect`; bắt buộc với Feature/Refactor, script kiểm): kiến trúc hiện có chứa được thay đổi này **và** hướng mở rộng đã biết không — 6 tiêu chí (ranh giới module, phụ thuộc, dữ liệu, mở rộng, hiệu năng, vận hành) có bằng chứng từ code. **Không nhồi thay đổi vào kiến trúc thiếu ổn định**:
+- **Đánh giá kiến trúc tổng thể trước khi thiết kế** (`analysis.md` mục 6.4, agent `analyst`; bắt buộc với Feature/Refactor, script kiểm): kiến trúc hiện có chứa được thay đổi này **và** hướng mở rộng đã biết không — 6 tiêu chí (ranh giới module, phụ thuộc, dữ liệu, mở rộng, hiệu năng, vận hành) có bằng chứng từ code. **Không nhồi thay đổi vào kiến trúc thiếu ổn định**:
   - **Phù hợp** → thiết kế trong kiến trúc hiện có.
   - **Cần điều chỉnh** → ADR `docs/adr/<số>-<tên>.md` + task điều chỉnh **đứng đầu** bảng Tổng quan (sửa nền trước, xây tính năng sau); user duyệt ở checkpoint 2.
   - **Cần thiết kế lại** → feature refactor tiền đề (pipeline Refactor) làm trước; feature này chờ (`Feature tiền đề:` — script chặn tới khi tiền đề xong).

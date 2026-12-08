@@ -12,13 +12,13 @@ Hồ sơ nhẹ (loại B): `docs/features/inc-<slug>/` (vd `inc-20261201-login-5
 
 | # | Bước | Làm gì | Ai |
 |---|---|---|---|
-| 1 | Tiếp nhận | Mức S1–S4, phạm vi ảnh hưởng ban đầu, mở hồ sơ; `planner` thêm hạng mục | điều phối viên |
+| 1 | Tiếp nhận | Mức S1–S4, phạm vi ảnh hưởng ban đầu, mở hồ sơ; `analyst` thêm hạng mục vào `docs/work-plan.md` | điều phối viên |
 | 2 | **Giảm nhẹ trước** | Đề xuất biện pháp nhanh nhất **đảo ngược được** (rollback bản trước, tắt flag, scale, chặn traffic xấu) kèm rủi ro → **checkpoint: user duyệt từng biện pháp** → điều phối viên thực hiện trên môi trường thật → ghi mục Giảm nhẹ (giờ, biện pháp, câu duyệt, kết quả đo được) | `analyst` đề xuất; điều phối viên chạy |
 | 3 | Timeline | Thu thập log, alert, lịch sử deploy, thao tác — giờ có múi giờ, mỗi dòng có bằng chứng | `analyst` |
 | 4 | Điều tra | Bảng giả thuyết → cách kiểm → kết quả; root cause **có bằng chứng** (dòng code, log, dữ liệu, commit); yếu tố góp phần (thiếu test/alert/review); giả thuyết bị loại cũng ghi | `analyst` |
-| 5 | Postmortem | `report.md`: Tóm tắt, Ảnh hưởng (số liệu), Timeline, Root cause, Giảm nhẹ, Action items (bảng có cột `Hạng mục`, mỗi dòng có phụ trách + hạn). **Không đổ lỗi cá nhân** — mô tả hệ thống/quy trình đã để lỗi xảy ra | `doc-writer` |
-| 6 | Chuyển việc | Sửa gốc → hạng mục pipeline Sửa lỗi; dữ liệu sai → Sửa dữ liệu; nợ kỹ thuật → mục "Debt:" trong báo cáo (điều phối viên ghi `docs/debt.md`); lesson dùng lại được → `sj96-shared-knowledge` | `planner`, điều phối viên |
-| 7 | Cổng | `reviewer-done` ĐẠT (mới hơn `report.md`) → `verify --stage report` → **checkpoint**: user đọc root cause + action items | `reviewer`, điều phối viên |
+| 5 | Postmortem | `report.md`: Tóm tắt, Ảnh hưởng (số liệu), Timeline, Root cause, Giảm nhẹ, Action items (bảng có cột `Hạng mục`, mỗi dòng có phụ trách + hạn). **Không đổ lỗi cá nhân** — mô tả hệ thống/quy trình đã để lỗi xảy ra | `analyst` (Timeline, Root cause) → `implementer` (phần postmortem còn lại) |
+| 6 | Chuyển việc | Sửa gốc → hạng mục pipeline Sửa lỗi; dữ liệu sai → Sửa dữ liệu; nợ kỹ thuật → mục "Debt:" trong báo cáo (điều phối viên ghi `docs/debt.md`); lesson dùng lại được → `sj96-shared-knowledge` | `analyst`, điều phối viên |
+| 7 | Cổng | `reviewer-done` ĐẠT (mới hơn `report.md`) → `verify --stage report` → **checkpoint**: user đọc root cause + action items — **phiên mới**, không gộp với điều tra | `reviewer`, điều phối viên |
 
 Không làm: sửa code/dữ liệu/cấu hình trên môi trường thật ngoài biện pháp giảm nhẹ đã duyệt; điều tra trước khi giảm nhẹ khi người dùng còn đang bị ảnh hưởng; kết luận root cause không có bằng chứng; đổ lỗi cho người; đóng sự cố khi Action items chưa có phụ trách + hạn.
 

@@ -1,6 +1,6 @@
 # Kiểm thử <build / phiên bản> — Báo cáo
 
-<!-- Đặt tại docs/features/run-<slug>/report.md (pipeline Kiểm thử). verifier viết (+ automation-engineer cho phần tự động).
+<!-- Đặt tại docs/features/run-<slug>/report.md (pipeline Kiểm thử). verifier viết (+ qc-engineer cho phần tự động).
      verify --stage report kiểm: đủ mục ## dưới đây (đúng chữ), không còn <...>; Kết quả là bảng có cột PASS, FAIL, BLOCKED.
      Số liệu từ lượt chạy thật trên MỘT build; BLOCKED không phải PASS. Xoá comment này khi dùng. -->
 
@@ -26,7 +26,7 @@ Theo Severity × Area (`sj96-test-design` mục 6).
 - **Báo cáo gốc:** <`reports/json-report/result.json`, `reports/html-report/index.html`>
 
 ## Lỗi
-Mỗi FAIL một dòng; lỗi mới → ticket hoặc hạng mục pipeline Sửa lỗi (planner thêm vào `docs/work-plan.md`).
+Mỗi FAIL một dòng; lỗi mới → ticket hoặc hạng mục pipeline Sửa lỗi (`analyst` thêm vào `docs/work-plan.md`).
 
 | # | Scenario | Mức | Hiện tượng (output thật) | Ticket / hạng mục |
 |---|---|---|---|---|

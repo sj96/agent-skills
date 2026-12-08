@@ -19,7 +19,7 @@ else
     if [ -n "${KEEP:-}" ]; then echo "fixture: $T"; else trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT; fi
 fi
 FAILS=0
-SECTIONS="main plan1 plan2 lintp par tests gauge frz gguard guard gpaths agents install update pipes"
+SECTIONS="main plan1 plan2 lintp par tests gauge frz gguard guard gpaths agents install update pipes next next_pipe"
 SECTION=main
 section() {  # $1 = tên section, $2 = hàm dựng trạng thái đầu section (tuỳ chọn, chỉ worker của section đó chạy)
     SECTION=$1; [ -n "${2:-}" ] && [ "${CONF_SECTION:-}" = "$1" ] && "$2"; return 0
@@ -159,19 +159,19 @@ check_process() {  # kiểm tĩnh tài liệu quy trình (không fixture) — m�
     pwrites() { grep -E "^agent\.$1\.write *=" "$SC" | sed 's/.*=//' | tr ',' '\n' | tr -d ' \r' | grep -qx "$2"; }
     prep() { if [ -n "$2" ]; then echo "✗ process-$1:$2"; else echo "✓ process-$1"; fi; }
 
-    # 1 (S2) Dọn dẹp phải đi qua cổng như mọi pipeline có acceptance: analyst + test-designer + reviewer-plan + freeze;
+    # 1 (S2) Dọn dẹp phải đi qua cổng như mọi pipeline có acceptance: analyst + qc-engineer + reviewer-plan + freeze;
     #   housekeeping SKILL.md cùng thứ tự; bảng chọn pipeline có 2 checkpoint.
     b=""; r=$(prow "$O" "Dọn dẹp")
-    for x in '`analyst`' '`test-designer`' '`tech-lead`' 'reviewer-plan' 'verify --stage plan' 'freeze' '`verifier`'; do phas "$r" "$x" || b="$b orchestration thiếu $x;"; done
-    for x in 'analyst' 'test-designer' 'reviewer-plan' 'freeze'; do grep -qF "$x" "$SK/sj96-housekeeping/SKILL.md" || b="$b housekeeping thiếu $x;"; done
+    for x in '`analyst`' '`qc-engineer`' '`reviewer`' 'reviewer-plan' 'verify --stage plan' 'freeze' '`verifier`'; do phas "$r" "$x" || b="$b orchestration thiếu $x;"; done
+    for x in 'analyst' 'qc-engineer' 'reviewer-plan' 'freeze'; do grep -qF "$x" "$SK/sj96-housekeeping/SKILL.md" || b="$b housekeeping thiếu $x;"; done
     r=$(prow "$W/SKILL.md" "**Dọn dẹp**"); [ "$(pcell "$r" 4 | grep -o 'checkpoint\|sau ' | wc -l)" -ge 2 ] || b="$b SKILL.md Dọn dẹp cần 2 checkpoint;"
     prep cleanup-gates "$b"
 
-    # 2 (S2) test-designer viết acceptance SAU khi analyst có bảng ảnh hưởng + mức ảnh hưởng (bước 3) — không song song
-    #   với solution-architect ngay sau checkpoint 1 (phụ thuộc ngược). Ô Kiến trúc/acceptance: analyst đứng trước test-designer.
+    # 2 (S2) qc-engineer viết acceptance SAU khi analyst có bảng ảnh hưởng + mức ảnh hưởng (bước 3) — không song song
+    #   với solution-architect ngay sau checkpoint 1 (phụ thuộc ngược). Ô Kiến trúc/acceptance: analyst đứng trước qc-engineer.
     b=""
-    for p in Feature "Sửa lỗi" Refactor; do c=$(pcell "$(prow "$O" "$p")" 3); pbefore "$c" '`analyst`' '`test-designer`' || b="$b $p: test-designer trước analyst;"; done
-    grep -E '^checkpoint 1' "$O" | grep -qF 'test-designer' && b="$b sơ đồ: test-designer rẽ nhánh ngay sau checkpoint 1;"
+    for p in Feature "Sửa lỗi" Refactor; do c=$(pcell "$(prow "$O" "$p")" 3); pbefore "$c" '`analyst`' '`qc-engineer`' || b="$b $p: qc-engineer trước analyst;"; done
+    grep -E '^checkpoint 1' "$O" | grep -qF 'qc-engineer' && b="$b sơ đồ: qc-engineer rẽ nhánh ngay sau checkpoint 1;"
     prep acceptance-order "$b"
 
     # 3 (S3) phản hồi ở checkpoint 2 đổi file kế hoạch → reviewer-plan cũ → freeze FAIL: phải có vòng soát lại;
@@ -190,11 +190,10 @@ check_process() {  # kiểm tĩnh tài liệu quy trình (không fixture) — m�
 
     # 5 (S3) spike: mỗi agent một file trong docs/spikes/<ngày>-<slug>/, có quyền ghi; không code thử trên branch (hook cấm checkout).
     b=""
-    pwrites technical-consultant spike || b="$b technical-consultant không ghi được spike;"
-    pwrites solution-architect spike || b="$b solution-architect không ghi được spike;"
+    pwrites analyst spike || b="$b analyst không ghi được spike;"
     grep -qF 'docs/spikes/<yyyymmdd>-<slug>/' "$W/pipelines/spike.md" || b="$b spike.md thiếu thư mục mỗi agent một file;"
     grep -qi 'branch riêng' "$W/pipelines/spike.md" && b="$b spike.md còn code thử trên branch riêng;"
-    grep -qF 'docs/spikes/' "$AG/technical-consultant.md" || b="$b technical-consultant.md chưa trỏ docs/spikes/;"
+    grep -qF 'docs/spikes/' "$AG/analyst.md" || b="$b analyst.md chưa trỏ docs/spikes/;"
     prep spike "$b"
 
     # 6 (S3) file kế hoạch (analysis, acceptance, spec bước 4, ADR bước 3, reviews) không ghi changelog của feature
@@ -209,15 +208,16 @@ check_process() {  # kiểm tĩnh tài liệu quy trình (không fixture) — m�
     b=""
     grep -E '^agent\.[^.]+\.write *=' "$SC" | grep -qE '(=|,) *debt *(,|$)' && b="$b scope.conf còn agent ghi debt;"
     for f in "$AG"/*.md "$W"/steps/*.md "$W"/pipelines/*.md "$SK/../AGENTS.md" "$SK"/sj96-housekeeping/SKILL.md "$SK"/sj96-mobile-automation/SKILL.md "$SK"/sj96-web-automation/SKILL.md; do
-        grep -F 'docs/debt.md' "$f" | grep -F 'ghi' | grep -qvF 'điều phối viên' && b="$b ${f##*/skills/} bảo agent ghi docs/debt.md;"
+        grep -F 'docs/debt.md' "$f" | grep -F 'ghi' | grep -qvF 'không ghi' | grep -qvF 'điều phối viên' && b="$b ${f##*/skills/} bảo agent ghi docs/debt.md;"
     done
     grep -qE '^\| `docs/debt\.md` \|' "$O" || b="$b orchestration thiếu chủ docs/debt.md;"
     prep debt-owner "$b"
 
     # 8 (S3) tasks.md sau freeze chỉ điều phối viên (+ verifier lượt cuối) ghi: analyst rà ngược trả đề xuất,
-    #   housekeeper không có quyền plan, agent triển khai không tự ghi tasks.md "Phát sinh".
+    #   housekeeper/implementer không có quyền plan, agent triển khai không tự ghi tasks.md "Phát sinh".
     b=""
     pwrites housekeeper plan && b="$b housekeeper có quyền plan;"
+    pwrites implementer plan && b="$b implementer có quyền plan;"
     grep -qiF 'sau `freeze`' "$AG/analyst.md" || b="$b analyst.md chưa nói sau freeze chỉ trả đề xuất;"
     grep -qE 'ghi vào tasks\.md|thêm dòng vào bảng' "$W/steps/6-8-trien-khai-release.md" && b="$b steps 6 bảo agent tự ghi tasks.md/analysis;"
     prep tasks-owner "$b"
@@ -245,23 +245,413 @@ check_process() {  # kiểm tĩnh tài liệu quy trình (không fixture) — m�
     grep -qF 'T1' "$W/pipelines/bugfix.md" || b="$b bugfix.md chưa gắn test tái hiện vào T1;"
     prep bugfix-repro "$b"
 
-    # 13 (S3) Automation bước 8 (scenario nguồn trỏ sang spec) phải có người làm: test-designer.
+    # 13 (S3) Automation bước 8 (scenario nguồn trỏ sang spec) phải có người làm: qc-engineer.
     b=""
-    grep -E '^\| 8 \|' "$W/pipelines/automation.md" | grep -qF 'test-designer' || b="$b automation.md bước 8 chưa giao test-designer;"
-    phas "$(prow "$O" "Automation")" 'test-designer' || b="$b orchestration Automation thiếu test-designer;"
+    grep -E '^\| 8 \|' "$W/pipelines/automation.md" | grep -qF 'qc-engineer' || b="$b automation.md bước 8 chưa giao qc-engineer;"
+    phas "$(prow "$O" "Automation")" 'qc-engineer' || b="$b orchestration Automation thiếu qc-engineer;"
     prep automation-source "$b"
 
     # 15 (S4) chú thích/lệnh nhất quán: solution-architect của Sửa lỗi chỉ khi mức Cao (không theo Công nghệ mới);
     #   lệnh của điều phối viên giống nhau ở SKILL.md và orchestration; quét Dọn dẹp ∥ mỗi nhóm một file report.
     b=""
-    phas "$(prow "$O" "Sửa lỗi")" 'solution-architect`²' && b="$b Sửa lỗi dùng ² cho solution-architect;"
+    phas "$(prow "$O" "Sửa lỗi")" '`analyst`' || b="$b Sửa lỗi ma trận thiếu analyst;"
     for x in freeze restart cleanup merge-changelog; do
         grep -F 'Session chính' "$O" | grep -qF "$x" || b="$b orchestration thiếu lệnh $x;"
         grep -F 'Session chính' "$W/SKILL.md" | grep -qF "$x" || b="$b SKILL.md thiếu lệnh $x;"
     done
-    grep -qF 'report-<nhóm>' "$AG/housekeeper.md" || b="$b housekeeper.md thiếu report-<nhóm>;"
+    grep -qF 'report-<nhóm>' "$AG/analyst.md" || b="$b analyst.md thiếu report-<nhóm>;"
     grep -qF 'report-<nhóm>' "$SK/sj96-housekeeping/SKILL.md" || b="$b housekeeping thiếu report-<nhóm>;"
     prep consistency "$b"
+
+    # 16 (S2) flow.conf (BR-16, R16, R23, R26 — TS-99 bước 3, TS-102, TS-103): mọi dòng bước 11 cột, người làm ∈ 5 agent
+    #   (không `user`/`điều phối viên`), pipeline đã khai báo, cổng chờ/sau và kiểu kiểm `xong khi` thuộc tập hợp lệ,
+    #   template tồn tại, handoff = handoff/<ID bước>.md; mục "Output theo vai" của 5 agent khớp flow.conf hai chiều.
+    #   Kiểm cả chiều FAIL trên bản sao đã làm hỏng (planner, cổng lạ ở chờ/sau, template không có).
+    #   Ma trận orchestration hai chiều: case `process-flow-conf-matrix` (T12).
+    flowchk() {  # $1 = flow.conf → mỗi lỗi một dòng; rỗng = hợp lệ
+        tr -d '\r' < "$1" | sed '1s/^\xEF\xBB\xBF//' | awk '
+            function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            function gate(g) { return g ~ /^(checkpoint|field):[^,]+$/ || index(" cau-hoi checkpoint-1 duyet-xoa gop freeze merge-changelog chay-that build go-no-go giam-nhe dang don changelog-project release ", " " g " ") }
+            function gates(s, col,   n, x, i, g) { n = split(s, x, ","); for (i = 1; i <= n; i++) { g = trim(x[i]); if (g != "" && g != "-" && !gate(g)) print "dòng " NR ": cổng lạ \047" g "\047 ở cột " col } }
+            /^[ \t]*(#|$)/ { next }
+            /^pipeline\./ && !index($0, "|") { k = index($0, "="); if (!k) { print "dòng " NR ": khai báo thiếu ="; next }
+                p = trim(substr($0, 10, k - 10)); decl[p] = 1; print "FILE " NR " " trim(substr($0, k + 1)); next }
+            { n = split($0, c, "|"); if (n != 11) { print "dòng " NR ": cần 11 cột, có " n; next }
+              for (i = 1; i <= 11; i++) c[i] = trim(c[i])
+              used[c[1]] = NR
+              if (c[2] !~ /^[0-9]+$/) print "dòng " NR ": nhóm \047" c[2] "\047 không phải số"
+              if (c[3] == "") print "dòng " NR ": thiếu ID bước"
+              if (index(" analyst implementer qc-engineer verifier reviewer ", " " c[4] " ") == 0 || c[4] == "") print "dòng " NR ": người làm \047" c[4] "\047 không thuộc 5 agent"
+              gates(c[6], "chờ"); gates(c[7], "sau")
+              m = split(c[9], t, ","); for (i = 1; i <= m; i++) { x = trim(t[i]); if (x != "" && x != "-") print "FILE " NR " " x }
+              if (c[10] != "-" && c[10] != "handoff/" c[3] ".md") print "dòng " NR ": handoff \047" c[10] "\047 phải là handoff/" c[3] ".md hoặc -"
+              x = c[11]
+              if (!(x ~ /^(file|verify-tests|review|handoff):[^ ]+$/ || x ~ /^verify:(analysis|impact|acceptance|tasks|plan|done|done-pre-review|report)$/ || x ~ /^section:[^#]+#.+$/ || x == "tasks" || x == "prodruns" || lens(x))) print "dòng " NR ": kiểu kiểm \047" x "\047 không hợp lệ" }
+            # tasks:<lăng kính>[+<lăng kính>] — lăng kính review code ghi trong dữ liệu (T5, quyết định điều phối viên 2026-12-02).
+            function lens(x,   n, a, i) { if (index(x, "tasks:") != 1) return 0; n = split(substr(x, 7), a, "+"); if (!n) return 0
+                for (i = 1; i <= n; i++) if (!index(" solution-architect technical-consultant qc-manager tech-lead ui-ux-engineer security-auditor ", " " a[i] " ") || a[i] == "") return 0
+                return 1 }
+            END { for (p in used) if (!(p in decl)) print "dòng " used[p] ": pipeline \047" p "\047 chưa khai báo pipeline." p " = <file>" }' |
+        while IFS= read -r l; do
+            case $l in "FILE "*) l=${l#FILE }; [ -f "$W/${l#* }" ] || printf '%s\n' "dòng ${l%% *}: template '${l#* }' không tồn tại" ;; *) printf '%s\n' "$l" ;; esac
+        done
+    }
+    b=""; FC="$W/flow.conf"
+    if [ ! -f "$FC" ]; then b=" thiếu flow.conf"
+    else
+        e=$(flowchk "$FC"); [ -n "$e" ] && b="$b $(printf '%s' "$e" | tr '\n' ';')"
+        [ -f "$W/templates/handoff.md" ] || b="$b thiếu templates/handoff.md;"
+        grep -q '^pipeline\.Feature *= ' "$FC" || b="$b thiếu khai báo pipeline.Feature;"
+        FT=$(mktemp -d 2>/dev/null || mktemp -d -t flow)
+        # Chiều FAIL: mỗi bản sao hỏng phải bị bắt, đúng tên.
+        { cat "$FC"; printf '%s\n' 'Feature | 1 | x | planner | | | | - | - | - | tasks'; } > "$FT/planner.conf"
+        awk -F'|' -v OFS='|' -v k=6 '!d && NF == 11 && $0 !~ /^[ \t]*#/ { $k = " cho-tay "; d = 1 } 1' "$FC" > "$FT/cho.conf"
+        awk -F'|' -v OFS='|' -v k=7 '!d && NF == 11 && $0 !~ /^[ \t]*#/ { $k = " cho-tay "; d = 1 } 1' "$FC" > "$FT/sau.conf"
+        awk -F'|' -v OFS='|' -v k=9 '!d && NF == 11 && $0 !~ /^[ \t]*#/ { $k = " templates/khong-co.md "; d = 1 } 1' "$FC" > "$FT/tpl.conf"
+        sed 's/| tasks:tech-lead$/| tasks:tech-lead+planner/' "$FC" > "$FT/lens.conf"
+        for m in "planner:'planner' không thuộc 5 agent" "cho:'cho-tay' ở cột chờ" "sau:'cho-tay' ở cột sau" "tpl:'templates/khong-co.md' không tồn tại" "lens:'tasks:tech-lead+planner' không hợp lệ"; do
+            phas "$(flowchk "$FT/${m%%:*}.conf")" "${m#*:}" || b="$b bản sao ${m%%:*} không bị bắt (${m#*:});"
+        done
+        rm -rf "$FT"
+        # Mục "Output theo vai" (sinh bởi agents-sync) khớp flow.conf hai chiều: số dòng bằng nhau + mọi dòng flow.conf có trong mục.
+        for a in analyst implementer qc-engineer verifier reviewer; do
+            sec=$(tr -d '\r' < "$AG/$a.md" | sed -n '/^<!-- flow:begin/,/^<!-- flow:end -->/p' | grep '^- ')
+            n2=$(printf '%s' "$sec" | grep -c '^- ')
+            rows=$(tr -d '\r' < "$FC" | awk -F'|' -v a="$a" 'NF == 11 && $0 !~ /^[ \t]*#/ { for (i = 1; i <= 4; i++) { gsub(/^[ \t]+|[ \t]+$/, "", $i) } if ($4 == a) print $1 " · `" $3 "`" }')
+            n1=$(printf '%s' "$rows" | grep -c .)
+            [ "$n1" = "$n2" ] || b="$b $a: mục Output theo vai $n2 dòng, flow.conf $n1 dòng;"
+            while IFS= read -r x; do [ -n "$x" ] && { phas "$sec" "- $x" || b="$b $a thiếu $x;"; }; done <<EOF
+$rows
+EOF
+        done
+    fi
+    prep flow-conf "$b"
+
+    # 16b (S2) TS-150: mọi pipeline trong pipe_lists + Thay đổi nhỏ có khai báo; chỉ Thay đổi nhỏ không có dòng bước.
+    b=""; FC2="$W/flow.conf"
+    if [ -f "$FC2" ]; then
+        pl=$(tr -d '\r' < "$W/scripts/pipeline-check.sh" | sed -n 's/^    PIPES = "\(.*\)".*/\1/p' | head -n1)
+        _ifs=$IFS; IFS='|'; set -- $pl; IFS=$_ifs
+        for p in "Thay đổi nhỏ" "$@"; do
+            grep -qF "pipeline.$p = " "$FC2" || b="$b thiếu khai báo pipeline.$p;"
+            n=$(tr -d '\r' < "$FC2" | awk -F'|' -v p="$p" 'NF == 11 && $0 !~ /^#/ { gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 == p) c++ } END { print c+0 }')
+            if [ "$p" = "Thay đổi nhỏ" ]; then [ "$n" -eq 0 ] || b="$b Thay đổi nhỏ có dòng bước;"; else [ "$n" -gt 0 ] || b="$b $p không có dòng bước;"; fi
+            while IFS= read -r f; do [ -f "$W/$f" ] || b="$b pipeline.$p file không tồn tại: $f;"; done <<EOF
+$(grep -F "pipeline.$p = " "$FC2" | sed 's/.*= *//')
+EOF
+        done
+    fi
+    prep flow-conf-all-pipelines "$b"
+
+    # 16c (S2) TS-167: checkpoint:<tên> không trùng cổng khác trong cùng pipeline.
+    b=""
+    if [ -f "$FC2" ]; then
+        e=$(tr -d '\r' < "$FC2" | awk -F'|' '
+            function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            function row_plain(s, pipe,   n, x, i, g) {
+                n = split(s, x, ","); for (i = 1; i <= n; i++) {
+                    g = trim(x[i]); if (g == "" || g == "-" || g ~ /^checkpoint:/) continue; plain[pipe, g] = 1
+                }
+            }
+            function row_chk(s, pipe,   n, x, i, g, cn) {
+                n = split(s, x, ","); for (i = 1; i <= n; i++) {
+                    g = trim(x[i]); if (g ~ /^checkpoint:/) { cn = substr(g, 12); if (plain[pipe, cn]) print pipe, cn }
+                }
+            }
+            NF == 11 && $0 !~ /^[ \t]*#/ {
+                for (i = 1; i <= 11; i++) c[i] = trim($i)
+                row_plain(c[6], c[1]); row_plain(c[7], c[1]); row_chk(c[6], c[1]); row_chk(c[7], c[1])
+            }
+        ')
+        [ -n "$e" ] && b="$b trùng: $e;"
+        ft=$(mktemp -d 2>/dev/null || mktemp -d -t fgn)
+        awk -F'|' -v OFS='|' 'NF == 11 && $0 !~ /^[ \t]*#/ && !d && index($1, "Review") && index($7, "dang") {
+            gsub(/^[ \t]+|[ \t]+$/, "", $6); $6 = ($6 == "" || $6 == "-") ? "checkpoint:dang" : $6 ", checkpoint:dang"; d = 1 } 1' "$FC2" > "$ft/bad.conf"
+        eg=$(tr -d '\r' < "$ft/bad.conf" | awk -F'|' '
+            function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            function row_plain(s, pipe,   n, x, i, g) {
+                n = split(s, x, ","); for (i = 1; i <= n; i++) {
+                    g = trim(x[i]); if (g == "" || g == "-" || g ~ /^checkpoint:/) continue; plain[pipe, g] = 1
+                }
+            }
+            function row_chk(s, pipe,   n, x, i, g, cn) {
+                n = split(s, x, ","); for (i = 1; i <= n; i++) {
+                    g = trim(x[i]); if (g ~ /^checkpoint:/) { cn = substr(g, 12); if (plain[pipe, cn]) print pipe, cn }
+                }
+            }
+            NF == 11 && $0 !~ /^[ \t]*#/ {
+                for (i = 1; i <= 11; i++) c[i] = trim($i)
+                row_plain(c[6], c[1]); row_plain(c[7], c[1]); row_chk(c[6], c[1]); row_chk(c[7], c[1])
+            }
+        ')
+        phas "$eg" 'Review dang' || b="$b bản sao Review checkpoint:dang không bị bắt;"
+        rm -rf "$ft"
+    fi
+    prep flow-conf-gate-names "$b"
+
+    # 17 (S2) template handoff (R18, BR-11, R19b, BR-15 — TS-86 bước 1): Agent:, Bước:, 4 mục, ghi chú Tạo bù/Ghi hộ, ≤ 30 dòng.
+    #   Kiểm cả chiều FAIL trên bản sao thiếu mục và bản sao 31 dòng. TS-86 bước 2 (verify kiểm handoff) thêm ở T7.
+    hchk() {  # $1 = file → mỗi lỗi một dòng
+        n=$(wc -l < "$1" | tr -d ' '); [ "$n" -le 30 ] || printf '%s\n' "$n dòng (> 30)"
+        for x in '^Agent: ' '^Bước: ' '^## Quyết định$' '^## File đã ghi$' '^## Agent sau cần biết$' '^## Câu hỏi mở$' 'Tạo bù: <agent> <yyyy-mm-dd>' 'Ghi hộ: điều phối viên <yyyy-mm-dd> (host chặn)'; do
+            tr -d '\r' < "$1" | grep -q -- "$x" || printf '%s\n' "thiếu $x"
+        done
+    }
+    b=""; H="$W/templates/handoff.md"
+    if [ ! -f "$H" ]; then b=" thiếu templates/handoff.md"
+    else
+        e=$(hchk "$H"); [ -n "$e" ] && b="$b $(printf '%s' "$e" | tr '\n' ';')"
+        HT=$(mktemp -d 2>/dev/null || mktemp -d -t hof)
+        grep -v '^## Câu hỏi mở' "$H" > "$HT/a.md"; phas "$(hchk "$HT/a.md")" 'thiếu ^## Câu hỏi mở$' || b="$b bản sao thiếu mục không bị bắt;"
+        { cat "$H"; i=$(wc -l < "$H"); while [ "$i" -lt 31 ]; do echo x; i=$((i + 1)); done; } > "$HT/b.md"
+        phas "$(hchk "$HT/b.md")" '31 dòng' || b="$b bản sao 31 dòng không bị bắt;"
+        rm -rf "$HT"
+    fi
+    prep handoff-template "$b"
+
+    # 18 (S3) lệnh next có trong tài liệu lệnh (R15, TS-85): bảng lệnh reference/pipeline-check.md, danh sách lệnh SKILL.md,
+    #   dòng usage của pipeline-check.sh và .ps1. Chiều FAIL: bản sao xoá dòng ở từng nơi.
+    ndoc() {  # $1 = reference, $2 = SKILL.md, $3 = .sh, $4 = .ps1 → mỗi nơi thiếu một dòng
+        grep -q '^| `next <feature>' "$1" || echo "reference/pipeline-check.md thiếu dòng bảng next"
+        grep -F 'Bảng đầy đủ các lệnh' "$2" | grep -qF '`next`' || echo "SKILL.md thiếu next trong danh sách lệnh"
+        grep -q '^#   sh pipeline-check.sh next <feature-dir>' "$3" || echo "pipeline-check.sh thiếu usage next"
+        grep -q '^#   pipeline-check.ps1 next <feature-dir>' "$4" || echo "pipeline-check.ps1 thiếu usage next"
+    }
+    b=""; SCR="$W/scripts"
+    e=$(ndoc "$W/reference/pipeline-check.md" "$W/SKILL.md" "$SCR/pipeline-check.sh" "$SCR/pipeline-check.ps1"); [ -n "$e" ] && b="$b $(printf '%s' "$e" | tr '\n' ';')"
+    NT=$(mktemp -d 2>/dev/null || mktemp -d -t ndoc)
+    grep -v '^| `next <feature>' "$W/reference/pipeline-check.md" > "$NT/ref.md"
+    sed 's/`merge-changelog`, `next`/`merge-changelog`/' "$W/SKILL.md" > "$NT/SKILL.md"
+    grep -v '^#   sh pipeline-check.sh next' "$SCR/pipeline-check.sh" > "$NT/pc.sh"; grep -v '^#   pipeline-check.ps1 next' "$SCR/pipeline-check.ps1" > "$NT/pc.ps1"
+    for m in "ref:reference/pipeline-check.md thiếu" "skill:SKILL.md thiếu" "sh:pipeline-check.sh thiếu" "ps:pipeline-check.ps1 thiếu"; do
+        case ${m%%:*} in ref) e=$(ndoc "$NT/ref.md" "$W/SKILL.md" "$SCR/pipeline-check.sh" "$SCR/pipeline-check.ps1") ;;
+            skill) e=$(ndoc "$W/reference/pipeline-check.md" "$NT/SKILL.md" "$SCR/pipeline-check.sh" "$SCR/pipeline-check.ps1") ;;
+            sh) e=$(ndoc "$W/reference/pipeline-check.md" "$W/SKILL.md" "$NT/pc.sh" "$SCR/pipeline-check.ps1") ;;
+            ps) e=$(ndoc "$W/reference/pipeline-check.md" "$W/SKILL.md" "$SCR/pipeline-check.sh" "$NT/pc.ps1") ;; esac
+        phas "$e" "${m#*:}" || b="$b bản sao ${m%%:*} không bị bắt;"
+    done
+    rm -rf "$NT"
+    prep next-documented "$b"
+
+    # 19 (S2) code next không rẽ nhánh theo tên Pipeline (R29, TS-165): mỗi script đúng một cặp marker next:begin/next:end
+    #   (begin trước end), vùng giữa không chứa tên nào trong 24 Pipeline. Chiều FAIL: bản sao thêm nhánh so Pipeline với
+    #   'Sửa lỗi' (sh, ps), bản sao bỏ dòng next:end.
+    nbranch() {  # $1 = script → mỗi lỗi một dòng
+        nb=$(grep -c '^# next:begin' "$1"); ne=$(grep -c '^# next:end' "$1")
+        if [ "$nb" != 1 ] || [ "$ne" != 1 ]; then echo "$(basename "$1"): cần đúng một cặp marker next:begin/next:end (có $nb/$ne)"; return; fi
+        [ "$(grep -n '^# next:begin' "$1" | cut -d: -f1)" -lt "$(grep -n '^# next:end' "$1" | cut -d: -f1)" ] || { echo "$(basename "$1"): next:begin phải đứng trước next:end"; return; }
+        # Khoảng trắng thoát (case … Sửa\ lỗi)) coi như khoảng trắng; so khớp nguyên từ (grep -w): bắt cả chuỗi hằng lẫn
+        # nhãn case/switch không nháy, bỏ qua định danh chứa tên (Test-ReviewFile, $script:Reviews).
+        sed -n '/^# next:begin/,/^# next:end/p' "$1" | sed 's/\\ / /g' > "$1.region"
+        for p in Feature "Sửa lỗi" Refactor "Tài liệu" "Thiết kế test" Automation Spike "Dọn dẹp" "Nâng cấp" Migration "Hạ tầng" "Gỡ tính năng" \
+            "Hiệu năng" "Sửa dữ liệu" "UI từ thiết kế" "Thiết kế UI/UX" "Sự cố" Release "Phân tích" Review "Kiểm thử" "Audit bảo mật" "Lập kế hoạch" "Thay đổi nhỏ"; do
+            grep -qwF "$p" "$1.region" && echo "$(basename "$1"): vùng next nêu tên Pipeline '$p'"
+        done
+        rm -f "$1.region"
+    }
+    b=""; NT=$(mktemp -d 2>/dev/null || mktemp -d -t nbr)
+    cp "$SCR/pipeline-check.sh" "$NT/a.sh"; cp "$SCR/pipeline-check.ps1" "$NT/a.ps1"
+    for f in "$NT/a.sh" "$NT/a.ps1"; do e=$(nbranch "$f"); [ -n "$e" ] && b="$b $(printf '%s' "$e" | tr '\n' ';')"; done
+    awk '{ print } /^# next:begin/ { print "[ \"$PIPE\" = \"Sửa lỗi\" ] && echo x" }' "$SCR/pipeline-check.sh" > "$NT/br.sh"
+    awk '{ print } /^# next:begin/ { print "if ($pipe -ceq '"'"'Sửa lỗi'"'"') { Write-Output x }" }' "$SCR/pipeline-check.ps1" > "$NT/br.ps1"
+    awk '{ print } /^# next:begin/ { print "case $nxp in Refactor|Migration) echo x ;; Sửa\\ lỗi) echo y ;; esac" }' "$SCR/pipeline-check.sh" > "$NT/case.sh"
+    awk '{ print } /^# next:begin/ { print "switch ($pipe) { Refactor { Write-Output x } }" }' "$SCR/pipeline-check.ps1" > "$NT/sw.ps1"
+    phas "$(nbranch "$NT/case.sh")" "case.sh: vùng next nêu tên Pipeline 'Refactor'" || b="$b bản sao sh có case … Refactor) không bị bắt;"
+    phas "$(nbranch "$NT/case.sh")" "case.sh: vùng next nêu tên Pipeline 'Sửa lỗi'" || b="$b bản sao sh có case … Sửa\\ lỗi) không bị bắt;"
+    phas "$(nbranch "$NT/sw.ps1")" "sw.ps1: vùng next nêu tên Pipeline 'Refactor'" || b="$b bản sao ps1 có switch … Refactor không bị bắt;"
+    grep -v '^# next:end' "$SCR/pipeline-check.sh" > "$NT/noend.sh"
+    phas "$(nbranch "$NT/br.sh")" "br.sh: vùng next nêu tên Pipeline 'Sửa lỗi'" || b="$b bản sao sh có nhánh Sửa lỗi không bị bắt;"
+    phas "$(nbranch "$NT/br.ps1")" "br.ps1: vùng next nêu tên Pipeline 'Sửa lỗi'" || b="$b bản sao ps1 có nhánh Sửa lỗi không bị bắt;"
+    phas "$(nbranch "$NT/noend.sh")" "noend.sh: cần đúng một cặp marker" || b="$b bản sao thiếu next:end không bị bắt;"
+    rm -rf "$NT"
+    prep next-no-pipeline-branch "$b"
+
+    # 20 (S2) cột Agent, Review code của task (R24, R30, TS-163): tiêu đề bảng Tổng quan của templates/task-breakdown.md có hai
+    #   cột; steps/5-break-task.md có giá trị Agent và tiêu chí Review code: Có. Chiều FAIL: bản sao template bỏ cột Review code.
+    tcols() {  # $1 = template, $2 = bước 5 → mỗi thiếu một dòng
+        grep '^| # | Task |' "$1" | grep -qF '| Agent |' || echo "template thiếu cột Agent"
+        grep '^| # | Task |' "$1" | grep -qF '| Review code |' || echo "template thiếu cột Review code"
+        for v in '`implementer`' '`qc-engineer`' '`điều phối viên`' 'vùng không agent nào ghi' 'task lớn có logic' 'module lõi' 'hook, quyền, vùng `core`' 'hoặc xoá'; do
+            grep -e '^| Agent |' -e '^| Review code |' "$2" | grep -qF "$v" || echo "bước 5 thiếu $v"
+        done
+    }
+    b=""; e=$(tcols "$W/templates/task-breakdown.md" "$W/steps/5-break-task.md"); [ -n "$e" ] && b="$b $(printf '%s' "$e" | tr '\n' ';')"
+    NT=$(mktemp -d 2>/dev/null || mktemp -d -t tcol)
+    sed 's/ Review code |//' "$W/templates/task-breakdown.md" > "$NT/t.md"
+    phas "$(tcols "$NT/t.md" "$W/steps/5-break-task.md")" "template thiếu cột Review code" || b="$b bản sao template bỏ cột Review code không bị bắt;"
+    rm -rf "$NT"
+    prep tasks-template-columns "$b"
+
+    # 21 (S2) thân 5 agent: Đầu vào/Bàn giao/Tạo file output (R20, R23, BR-15); BR-14 (TS-97, TS-98)
+    b=""
+    for a in analyst qc-engineer implementer qc-engineer reviewer verifier; do
+        f="$AG/$a.md"
+        grep -qF '## Đầu vào' "$f" || b="$b $a.md thiếu Đầu vào;"
+        grep -qF '## Bàn giao' "$f" || b="$b $a.md thiếu Bàn giao;"
+        grep -qF 'handoff/' "$f" || b="$b $a.md Bàn giao chưa trỏ handoff/;"
+        grep -qF '## Tạo file output' "$f" || b="$b $a.md thiếu Tạo file output;"
+        grep -qF 'cp <template>' "$f" || b="$b $a.md Tạo file output thiếu cp template;"
+        grep -qF 'Ghi hộ:' "$f" || b="$b $a.md thiếu đường lui Ghi hộ;"
+        grep -qF 'NEXT' "$f" || b="$b $a.md Đầu vào thiếu NEXT;"
+    done
+    for a in analyst qc-engineer implementer qc-engineer reviewer; do
+        grep -qF 'bộ test/lint đầy đủ' "$AG/$a.md" || b="$b $a.md thiếu cấm bộ test/lint đầy đủ;"
+        grep -qF 'BR-14' "$AG/$a.md" || b="$b $a.md thiếu BR-14;"
+    done
+    grep -qF 'Chỉ `verifier`' "$AG/verifier.md" || b="$b verifier.md thiếu chỉ verifier chạy bộ test/lint;"
+    grep -qF 'BR-14' "$AG/verifier.md" || b="$b verifier.md thiếu BR-14;"
+    grep -A15 '^## Không làm' "$AG/verifier.md" | grep -qF 'Không chạy **bộ test/lint đầy đủ**' && b="$b verifier.md không được cấm bộ test/lint đầy đủ cho chính verifier;"
+    prep agent-handoff-sections "$b"
+
+    # 22 (S1) TS-29: ma trận + chủ file chỉ giao cho 5 agent; bảng Agent đúng 6 dòng.
+    b=""
+    n=$(sed -n '/^## Agent$/,/^## Giao việc theo pipeline/p' "$O" | grep -cE '^\| `(analyst|implementer|qc-engineer|verifier|reviewer)` \|')
+    [ "$n" -eq 5 ] || b="$b bảng Agent có $n dòng (cần 5);"
+    matrows() { sed -n '/^## Giao việc theo pipeline/,/^## Song song/p' "$1"; }
+    for bad in planner doc-writer housekeeper; do
+        matrows "$O" | grep -qF "\`$bad\`" && b="$b ma trận còn \`$bad\`;"
+    done
+    OT=$(mktemp -d 2>/dev/null || mktemp -d -t omat)
+    sed '/^| Feature |/s/`analyst`/`doc-writer`/' "$O" > "$OT/bad.md"
+    tb=""
+    for bad in planner doc-writer housekeeper; do
+        matrows "$OT/bad.md" | grep -qF "\`$bad\`" && tb=1
+    done
+    [ -n "$tb" ] || b="$b bản sao doc-writer không bị bắt (matrix-owners);"
+    rm -rf "$OT"
+    prep matrix-owners "$b"
+
+    # 22b (S1) TS-01, R1: nguồn + bản sinh đúng 5 agent; agents-sync --check PASS; không còn 9 agent cũ (TS-02 orphan ở section agents).
+  agent_set_chk() {
+        b=""
+        five="analyst implementer qc-engineer verifier reviewer"
+        old="planner technical-consultant doc-writer housekeeper ui-ux-engineer solution-architect tech-lead qc-manager security-auditor"
+        for a in $five; do [ -f "$AG/$a.md" ] || b="$b thiếu agents/$a.md;"; done
+        for a in $old; do [ -f "$AG/$a.md" ] && b="$b còn agents/$a.md;"; done
+        n=$(find "$AG" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l | tr -d ' \r')
+        [ "$n" = 5 ] || b="$b agents/ có $n file .md (cần 5);"
+        [ -f "$AG/models.conf" ] || b="$b thiếu models.conf;"
+        grep -E '^agent\.(planner|technical-consultant|doc-writer|housekeeper|ui-ux-engineer|solution-architect|tech-lead|qc-manager|security-auditor)\.' "$SC" >/dev/null && b="$b scope.conf còn khối agent cũ;"
+        G="$SK/sj96-workflow-setup/generated"
+        for a in $five; do
+            for p in "cursor/$a.md" "codex/$a.toml" "opencode/$a.md" "copilot/$a.agent.md"; do
+                [ -f "$G/$p" ] || b="$b thiếu generated/$p;"
+            done
+        done
+        for a in $old; do
+            for p in "cursor/$a.md" "codex/$a.toml" "opencode/$a.md" "copilot/$a.agent.md"; do
+                [ -f "$G/$p" ] && b="$b còn generated/$p;"
+            done
+        done
+        for d in cursor codex opencode copilot; do
+            cnt=$(find "$G/$d" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' \r')
+            [ "$cnt" = 5 ] || b="$b generated/$d có $cnt file (cần 5);"
+        done
+        ROOT=$(cd "$SK/.." && pwd)
+        sh "$W/scripts/agents-sync.sh" --root "$ROOT" --check >/dev/null 2>&1 || b="$b agents-sync --check FAIL;"
+        printf '%s' "$b"
+    }
+    b=$(agent_set_chk)
+    OT=$(mktemp -d 2>/dev/null || mktemp -d -t oaset)
+    printf -- '---\nname: planner\ndescription: x\n---\n\nx\n' > "$AG/planner.md"
+    phas "$(agent_set_chk)" 'còn agents/planner.md' || b="$b thêm planner.md không bị bắt;"
+    rm -f "$AG/planner.md"
+    rm -rf "$OT"
+    prep agent-set "$b"
+
+    # 22c (S1) TS-53: hook guard-scope --agent khớp tên file nguồn (5 agent).
+    agent_hook_chk() {
+        d=${1:-$AG}; b=""
+        for a in analyst implementer qc-engineer verifier reviewer; do
+            grep -qF -- "--agent $a" "$d/$a.md" || b="$b $a.md thiếu --agent $a;"
+            grep -qE -- '--agent (planner|doc-writer|housekeeper|technical-consultant|solution-architect|qc-manager|tech-lead|ui-ux-engineer|security-auditor)' "$d/$a.md" && b="$b $a.md hook còn tên vai cũ;"
+        done
+        printf '%s' "$b"
+    }
+    b=$(agent_hook_chk)
+    HT=$(mktemp -d 2>/dev/null || mktemp -d -t ohook)
+    for _a in analyst implementer qc-engineer verifier reviewer; do cp "$AG/$_a.md" "$HT/$_a.md"; done
+    sed 's/--agent analyst/--agent planner/' "$HT/analyst.md" > "$HT/analyst.tmp" && mv "$HT/analyst.tmp" "$HT/analyst.md"
+    phas "$(agent_hook_chk "$HT")" 'hook còn tên vai cũ' || b="$b bản sao hook sai không bị bắt;"
+    rm -rf "$HT"
+    prep agent-hook-name "$b"
+
+    # 23 (S2) TS-114, TS-115: giao theo next, brief, Khởi tạo, checkpoints.
+    b=""
+    sed -n '/^## Giao việc (brief)/,/^## Theo công cụ/p' "$O" | grep -qF 'pipeline-check next' || b="$b brief thiếu pipeline-check next;"
+    sed -n '/^## Giao việc (brief)/,/^## Theo công cụ/p' "$O" | grep -qF 'NEXT' || b="$b brief thiếu NEXT;"
+    sed -n '/^## Giao việc (brief)/,/^## Theo công cụ/p' "$O" | grep -qiF 'không chép hộ' || b="$b brief thiếu không chép hộ;"
+    sed -n '/^## Giao việc (brief)/,/^## Theo công cụ/p' "$O" | grep -qF 'Ghi hộ:' || b="$b brief thiếu Ghi hộ;"
+    sed -n '/^## Giao việc (brief)/,/^## Theo công cụ/p' "$O" | grep -qF '5 agent' || b="$b brief thiếu cấm agent ngoài 5;"
+    grep -qF '**Khởi tạo**' "$O" || b="$b ma trận thiếu hàng Khởi tạo;"
+    grep -qF 'checkpoints.md' "$O" || b="$b thiếu checkpoints.md;"
+    onext_chk() {
+        sed -n '/^## Giao việc (brief)/,/^## Theo công cụ/p' "$1" | grep -qF 'pipeline-check next' || echo missing
+    }
+    ON=$(mktemp -d 2>/dev/null || mktemp -d -t onext)
+    sed '/pipeline-check next/d' "$O" > "$ON/bad.md"
+    [ -n "$(onext_chk "$ON/bad.md")" ] || b="$b bản sao thiếu next không bị bắt;"
+    rm -rf "$ON"
+    prep orchestration-next "$b"
+
+    # 24 (S2) TS-102: tập agent làm việc ma trận = flow.conf (lăng kính tính riêng).
+    b=""
+    if [ -f "$FC" ]; then
+        while IFS='|' read -r p agents; do
+            p=$(printf '%s' "$p" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            agents=$(printf '%s' "$agents" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$p" ] && continue
+            r=$(prow "$O" "$p")
+            [ -n "$r" ] || { b="$b orchestration thiếu hàng $p (flow.conf);"; continue; }
+            for a in $agents; do phas "$r" "\`$a\`" || b="$b $p ma trận thiếu agent $a (flow);"; done
+        done <<EOF
+$(tr -d '\r' < "$FC" | awk -F'|' 'NF == 11 && $0 !~ /^[ \t]*#/ && $0 !~ /^pipeline\./ {
+  for (i = 1; i <= 4; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
+  if ($4 != "") ag[$1, $4] = 1
+} END {
+  for (k in ag) { split(k, x, SUBSEP); plist[x[1]] = plist[x[1] " " x[2] }
+  for (p in plist) print p "|" substr(plist[p], 2)
+}')
+EOF
+    fi
+    prep flow-conf-matrix "$b"
+
+    # 25 (S2) TS-28: 9 tên cũ chỉ ở ngữ cảnh lăng kính (FAIL trên bản chèn planner vào ma trận).
+    oldnames='planner|technical-consultant|doc-writer|housekeeper|ui-ux-engineer|solution-architect|tech-lead|qc-manager|security-auditor'
+    lensre='technical-consultant|ui-ux-engineer|solution-architect|tech-lead|qc-manager|security-auditor'
+    oldok() {  # $1 = path:line:content — TS-28 danh sách cho phép (A)
+        l=$1; f=${l%%:*}; rest=${l#*:}; t=${rest#*:}
+        case $f in *sj96-work-pipeline/tests/*) return 0 ;; esac
+        echo "$f" | grep -q 'scope\.conf$' && echo "$t" | grep -qE '^[[:space:]]*#' && return 0
+        echo "$t" | grep -qiE 'planner|doc-writer|housekeeper' && return 1
+        echo "$t" | grep -qiF 'lăng kính' && return 0
+        echo "$t" | grep -qE "roles/($lensre)\\.md" && return 0
+        echo "$t" | grep -qE "reviews/($lensre)\\.md" && return 0
+        echo "$t" | grep -qE 'docs/spikes/.*/solution-architect\.md|solution-architect\.md' && return 0
+        echo "$t" | grep -qE "review:($lensre)" && return 0
+        echo "$f" | grep -qE 'sj96-expert-review/roles/[^/]+\.md$' && return 0
+        echo "$f" | grep -q 'sj96-expert-review/' && return 0
+        echo "$f" | grep -q 'scripts/pipeline-check' && echo "$t" | grep -qE '^[[:space:]]*#' && return 0
+        echo "$f" | grep -q 'scripts/pipeline-check' && echo "$t" | grep -qE 'need_reviews|rv\(|LensIds|Lenses|LENSES|\$add|& \$add' && return 0
+        echo "$f" | grep -q 'scripts/pipeline-check\.sh$' && echo "$t" | grep -qE 'LENSES=|id != "solution-architect"' && return 0
+        echo "$f" | grep -q 'templates/' && echo "$t" | grep -qE 'roles/|lăng kính|Lăng kính' && return 0
+        echo "$f" | grep -q 'reference/pipeline-check\.md$' && return 0
+        echo "$f" | grep -q '_gen_flow_conf\.py$' && return 0
+        echo "$f" | grep -q 'flow\.conf$' && return 0
+        return 1
+    }
+    b=""
+    while IFS= read -r hit; do
+        [ -z "$hit" ] && continue
+        oldok "$hit" || b="$b tên cũ ngoài lăng kính: $hit;"
+    done <<EOF
+$(grep -rnwE "$oldnames" "$SK" "$SK/../README.md" 2>/dev/null | grep -v 'sj96-work-pipeline/tests/' | head -n 500)
+EOF
+    OO=$(mktemp -d 2>/dev/null || mktemp -d -t oold)
+    printf '%s\n' 'giao `planner`' > "$OO/inject.txt"
+    oldok "$OO/inject.txt:1:giao \`planner\`" && b="$b bản sao planner không bị oldok từ chối;"
+    rm -rf "$OO"
+    prep no-old-agent-names "$b"
 }
 
 check_unc() {  # $1 = thư mục script. Lỗi đã gặp: dò ngược tới "/" rồi ghép "//docs/pipeline.conf" — Git Bash coi là
@@ -324,14 +714,14 @@ check_setup() {  # setup của sj96-workflow-setup trên HOME giả — chạy m
 setup_case() {  # $1 = impl
     i=$1; h="$T/setup-home-$i"; S="$HERE/../../sj96-workflow-setup/scripts/setup"
     mkdir -p "$h/.claude/agents" "$h/.config/opencode/agents"
-    printf 'agent của user\n' > "$h/.config/opencode/agents/planner.md"
+    printf 'agent của user\n' > "$h/.config/opencode/agents/reviewer.md"
     printf -- '---\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/old.md — không sửa tay; sửa file nguồn rồi chạy lại agents-sync.\ndescription: x\n---\n' > "$h/.config/opencode/agents/old.md"
     su() { hrun "$i" "$S" "$h" "$@"; }
     # 1. Tự phát hiện (.claude + .config/opencode); link bản cũ (<repo>/.claude/agents) đã hỏng → thay
     mkdir -p "$h/gone/.claude/agents"; hmklink "$i" "$h/.claude/agents/workflow" "$h/gone/.claude/agents"; rm -rf "$h/gone"
     o=$(su)
     has 1 "$o" "[claude] linked   agents"; has 1 "$o" "[opencode] copied   agent analyst.md"
-    has 1 "$o" "[opencode] skip     agent planner.md"; has 1 "$o" "[opencode] removed  agent old.md (không còn trong bộ skill)"
+    has 1 "$o" "[opencode] skip     agent reviewer.md"; has 1 "$o" "[opencode] removed  agent old.md (không còn trong bộ skill)"
     has 1 "$o" "đã cài agent + hook cho claude,opencode"; hasnt 1 "$o" "[cursor]"; hasnt 1 "$o" "[codex]"; hasnt 1 "$o" "[copilot]"
     [ -e "$h/.codex" ] && fact 1 "cài hook cho codex dù máy không có ~/.codex"
     grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null || fact 1 "chưa cài hook guard-acceptance cho claude"
@@ -341,7 +731,7 @@ setup_case() {  # $1 = impl
     o=$(su --targets claude,xyz); has 3 "$o" "Target 'xyz' không hợp lệ (claude, cursor, codex, opencode, copilot)"
     # 4. Gỡ: file của user giữ nguyên; không để lại "hooks" rỗng
     o=$(su --uninstall); has 4 "$o" "[claude] removed  agents"; has 4 "$o" "[opencode] removed  agent analyst.md"
-    [ -f "$h/.config/opencode/agents/planner.md" ] || fact 4 "xoá mất file agent của user"
+    [ -f "$h/.config/opencode/agents/reviewer.md" ] || fact 4 "xoá mất file agent của user"
     grep -q 'guard-acceptance' "$h/.claude/settings.json" 2>/dev/null && fact 4 "hook guard-acceptance còn sau khi gỡ"
     grep -q '"hooks"' "$h/.claude/settings.json" 2>/dev/null && fact 4 "còn khoá \"hooks\" rỗng sau khi gỡ: $(tr -d '\r\n ' < "$h/.claude/settings.json")"
     # 5. Link của bộ skill tên cũ (tiền tố khác, còn tồn tại) → thay
@@ -369,15 +759,15 @@ setup_case() {  # $1 = impl
     # 8. File agent của user có chuỗi marker ở thân (không phải dòng header) / header của agent khác → không ghi đè, không xoá
     mkdir -p "$h/.cursor/agents" "$h/.codex/agents"
     printf 'agent của tôi\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — không sửa tay\n' > "$h/.cursor/agents/analyst.md"
-    printf -- '---\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — không sửa tay\n---\nplanner của tôi\n' > "$h/.cursor/agents/planner.md"
+    printf -- '---\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — không sửa tay\n---\nreviewer của tôi\n' > "$h/.cursor/agents/reviewer.md"
     printf 'ghi chú\n# Sinh bởi agents-sync từ sj96-workflow-setup/agents/zz-user.md\n' > "$h/.cursor/agents/zz-user.md"
     printf '# Sinh bởi agents-sync từ sj96-workflow-setup/agents/analyst.md — bản cũ\nname = "analyst"\n' > "$h/.codex/agents/analyst.toml"
-    mkdir -p "$h/keep"; cp "$h/.cursor/agents/analyst.md" "$h/.cursor/agents/planner.md" "$h/.cursor/agents/zz-user.md" "$h/keep/"
+    mkdir -p "$h/keep"; cp "$h/.cursor/agents/analyst.md" "$h/.cursor/agents/reviewer.md" "$h/.cursor/agents/zz-user.md" "$h/keep/"
     o=$(su --targets cursor,codex)
-    has 8 "$o" "[cursor] skip     agent analyst.md"; has 8 "$o" "[cursor] skip     agent planner.md"; has 8 "$o" "[codex] copied   agent analyst.toml"
+    has 8 "$o" "[cursor] skip     agent analyst.md"; has 8 "$o" "[cursor] skip     agent reviewer.md"; has 8 "$o" "[codex] copied   agent analyst.toml"
     hasnt 8 "$o" "zz-user.md"
     o=$(su --uninstall --targets cursor,codex); has 8 "$o" "[codex] removed  agent analyst.toml"
-    for n in analyst.md planner.md zz-user.md; do cmp -s "$h/keep/$n" "$h/.cursor/agents/$n" || fact 8 "file của user .cursor/agents/$n bị ghi đè/xoá"; done
+    for n in analyst.md reviewer.md zz-user.md; do cmp -s "$h/keep/$n" "$h/.cursor/agents/$n" || fact 8 "file của user .cursor/agents/$n bị ghi đè/xoá"; done
     [ -e "$h/.codex/agents/analyst.toml" ] && fact 8 "không gỡ agent codex của bộ skill"
     [ -e "$h/.codex/hooks.json" ] && fact 8 "gỡ còn để lại ~/.codex/hooks.json do setup tạo: $(tr -d '\r\n ' < "$h/.codex/hooks.json")"
     [ -e "$h/.cursor/hooks.json" ] && fact 8 "gỡ còn để lại ~/.cursor/hooks.json do setup tạo: $(tr -d '\r\n ' < "$h/.cursor/hooks.json")"
@@ -387,6 +777,213 @@ setup_case() {  # $1 = impl
     o=$(su --uninstall --targets " claude , codex "); has 9 "$o" "đã gỡ agent + hook cho claude,codex"
     [ -e "$h/.codex/hooks.json" ] && fact 9 "gỡ --targets \" claude , codex \" còn để lại ~/.codex/hooks.json"
     grep -q '"hooks"' "$h/.claude/settings.json" 2>/dev/null && fact 9 "gỡ còn khoá \"hooks\" trong settings.json"
+}
+
+# TS-03…TS-07: nâng cấp 15→6 và rollback trên HOME giả (TEST-06). Fixture bản 15: git archive 2c38f07 skills/.
+SETUP_OLD9='planner technical-consultant doc-writer housekeeper ui-ux-engineer solution-architect tech-lead qc-manager security-auditor'
+SETUP_NEW5='analyst implementer qc-engineer verifier reviewer'
+SETUP_REPO=$(cd "$HERE/../../.." && pwd)
+
+setup_archive_skills() {  # giải nén skills/ bản 15 vào $T/archive-15 (một lần / fixture; khóa mkdir — case chạy song song)
+    arc="$T/archive-15"
+    [ -f "$arc/.extracted" ] && return 0
+    mkdir -p "$arc"
+    lk="$arc.extracting"
+    n=0
+    while ! mkdir "$lk" 2>/dev/null; do
+        [ -f "$arc/.extracted" ] && return 0
+        n=$((n + 1))
+        [ "$n" -gt 120 ] && { echo "timeout chờ fixture archive 2c38f07" >&2; return 1; }
+        sleep 0.25
+    done
+    if [ ! -f "$arc/.extracted" ]; then
+        if ! git -C "$SETUP_REPO" archive 2c38f07 skills 2>/dev/null | tar -x -C "$arc" 2>/dev/null; then
+            rmdir "$lk" 2>/dev/null
+            echo "git archive 2c38f07 skills FAIL" >&2
+            return 1
+        fi
+        touch "$arc/.extracted"
+    fi
+    rmdir "$lk" 2>/dev/null
+}
+
+setup_mk_tool_home() {  # $1 = HOME giả — 5 công cụ như ENV-2
+    mkdir -p "$1/.claude/agents" "$1/.cursor/agents" "$1/.codex/agents" \
+        "$1/.config/opencode/agents" "$1/.copilot/agents"
+}
+
+setup_copy_dest() {  # $1 = HOME, $2 = cursor|codex|opencode|copilot
+    case $2 in
+        cursor) printf '%s/.cursor/agents' "$1" ;;
+        codex) printf '%s/.codex/agents' "$1" ;;
+        opencode) printf '%s/.config/opencode/agents' "$1" ;;
+        copilot) printf '%s/.copilot/agents' "$1" ;;
+    esac
+}
+
+setup_agent_fname() {  # $1 = tool, $2 = tên agent không đuôi
+    case $1 in
+        codex) printf '%s.toml' "$2" ;;
+        copilot) printf '%s.agent.md' "$2" ;;
+        *) printf '%s.md' "$2" ;;
+    esac
+}
+
+setup_count_copy_files() {  # $1 = HOME, $2 = tool
+    d=$(setup_copy_dest "$1" "$2")
+    find "$d" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' \r'
+}
+
+setup_count_claude_md() {  # $1 = HOME
+    link="$1/.claude/agents/workflow"
+    [ -e "$link" ] || { printf '0'; return; }
+    find -L "$link" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' \r'
+}
+
+setup_hrun_code() { printf '%s' "$1" | sed -n 's/^exit=//p' | tail -n 1; }
+setup_hrun_text() { printf '%s' "$1" | grep -v '^exit='; }
+
+setup_install_all_targets() {  # $1 = impl, $2 = script setup (không đuôi), $3 = HOME
+    hrun "$1" "$2" "$3" --targets claude,cursor,codex,opencode,copilot
+}
+
+setup_expect_15_home() {  # $1 = nhãn bước
+    for t in cursor codex opencode copilot; do
+        n=$(setup_count_copy_files "$h" "$t")
+        [ "$n" = 15 ] || fact "$1" "$t có $n file agent (cần 15)"
+    done
+    n=$(setup_count_claude_md "$h")
+    [ "$n" = 15 ] || fact "$1" "claude workflow có $n agent (cần 15)"
+}
+
+setup_expect_5_home() {  # $1 = nhãn bước
+    for t in cursor codex opencode copilot; do
+        n=$(setup_count_copy_files "$h" "$t")
+        [ "$n" = 5 ] || fact "$1" "$t có $n file agent (cần 5)"
+        for a in $SETUP_OLD9; do
+            f=$(setup_agent_fname "$t" "$a")
+            [ -f "$(setup_copy_dest "$h" "$t")/$f" ] && fact "$1" "$t còn file $f"
+        done
+    done
+    n=$(setup_count_claude_md "$h")
+    [ "$n" = 5 ] || fact "$1" "claude workflow có $n agent (cần 5)"
+}
+
+setup_expect_upgrade_output() {  # $1 = nhãn, $2 = output text (không exit=)
+    for t in cursor codex opencode copilot; do
+        for a in $SETUP_OLD9; do
+            f=$(setup_agent_fname "$t" "$a")
+            has "$1" "$2" "[$t] removed  agent $f (không còn trong bộ skill)"
+        done
+        for a in $SETUP_NEW5; do
+            f=$(setup_agent_fname "$t" "$a")
+            case $2 in
+                *"[$t] ok       agent $f"*) ;;
+                *"[$t] copied   agent $f"*) ;;
+                *) fact "$1" "$t thiếu ok/copied cho agent $f" ;;
+            esac
+        done
+    done
+}
+
+setup_upgrade_body() {  # biến: $i impl, $tag tên case, $h HOME — dùng bad/CI/has/fact
+    setup_archive_skills || { fact archive "không giải nén được git archive 2c38f07 skills"; return; }
+    S_OLD="$T/archive-15/skills/sj96-workflow-setup/scripts/setup"
+    S_NEW="$HERE/../../sj96-workflow-setup/scripts/setup"
+    h="$T/$tag-$i"; rm -rf "$h"; setup_mk_tool_home "$h"
+    o=$(setup_install_all_targets "$i" "$S_OLD" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact 15-in "cài bộ 15 exit ≠ 0"
+    setup_expect_15_home 15-in
+    o=$(setup_install_all_targets "$i" "$S_NEW" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact up "nâng cấp lên 5 exit ≠ 0"
+    setup_expect_upgrade_output up "$(setup_hrun_text "$o")"
+    setup_expect_5_home after-up
+}
+
+setup_rollback_body() {
+    setup_archive_skills || { fact archive "không giải nén được git archive 2c38f07 skills"; return; }
+    S_OLD="$T/archive-15/skills/sj96-workflow-setup/scripts/setup"
+    S_NEW="$HERE/../../sj96-workflow-setup/scripts/setup"
+    h="$T/$tag-$i"; rm -rf "$h"; setup_mk_tool_home "$h"
+    o=$(setup_install_all_targets "$i" "$S_OLD" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact rb1 "cài 15 exit ≠ 0"
+    o=$(setup_install_all_targets "$i" "$S_NEW" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact rb2 "nâng cấp exit ≠ 0"
+    proj="$T/$tag-proj-$i"
+    mkdir -p "$proj/docs/features/x/reviews"
+    printf 'hồ sơ SA giả\n' > "$proj/docs/features/x/reviews/solution-architect.md"
+    printf 'analysis giả\n' > "$proj/docs/features/x/analysis.md"
+    ckf="$T/$tag-ck-$i"
+    cksum "$proj/docs/features/x/reviews/solution-architect.md" "$proj/docs/features/x/analysis.md" > "$ckf"
+    o=$(setup_install_all_targets "$i" "$S_OLD" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact rb3 "rollback 15 exit ≠ 0"
+    setup_expect_15_home after-rb
+    cksum "$proj/docs/features/x/reviews/solution-architect.md" "$proj/docs/features/x/analysis.md" | cmp -s "$ckf" - || fact rb3 "checksum hồ sơ giả đổi sau rollback"
+}
+
+setup_keeps_user_body() {
+    setup_archive_skills || { fact archive "không giải nén được git archive 2c38f07 skills"; return; }
+    S_OLD="$T/archive-15/skills/sj96-workflow-setup/scripts/setup"
+    S_NEW="$HERE/../../sj96-workflow-setup/scripts/setup"
+    h="$T/setup-keeps-user-sh"; rm -rf "$h"; setup_mk_tool_home "$h"
+    o=$(setup_install_all_targets sh "$S_OLD" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact ku1 "cài 15 exit ≠ 0"
+    opd="$h/.config/opencode/agents"; uf="$opd/planner.md"
+    printf 'user planner\n' > "$uf"
+    ck=$(cksum "$uf" | awk '{ print $1 " " $2 }')
+    o=$(setup_install_all_targets sh "$S_NEW" "$h")
+    [ "$(setup_hrun_code "$o")" = 0 ] || fact ku2 "nâng cấp exit ≠ 0"
+    bout=$(setup_hrun_text "$o")
+    hasnt ku2 "$bout" "[opencode] removed  agent planner.md"
+    for a in $SETUP_OLD9; do
+        [ "$a" = planner ] && continue
+        f=$(setup_agent_fname opencode "$a")
+        has ku2 "$bout" "[opencode] removed  agent $f (không còn trong bộ skill)"
+    done
+    n=0
+    for a in $SETUP_OLD9; do
+        [ "$a" = planner ] && continue
+        f=$(setup_agent_fname opencode "$a")
+        case $bout in *"[opencode] removed  agent $f (không còn trong bộ skill)"*) n=$((n + 1)) ;; esac
+    done
+    [ "$n" = 8 ] || fact ku2 "opencode có $n dòng removed (cần 8, không gồm planner)"
+    [ "$(cksum "$uf" | awk '{ print $1 " " $2 }')" = "$ck" ] || fact ku2 "planner.md user bị đổi"
+    grep -q '^user planner$' "$uf" || fact ku2 "nội dung planner.md không còn user planner"
+}
+
+check_setup_upgrade_15_to_6() {  # TS-03
+    host_impls "setup-upgrade-15-to-6"; bad=""
+    case " $HIMPLS " in *" sh "*) HIMPLS=sh; i=sh; tag=setup-upgrade-15-to-6; CI=$tag; setup_upgrade_body ;;
+        *) echo "✓ setup-upgrade-15-to-6 (bỏ qua: bản sh không chạy được trên máy này)"; return 0 ;; esac
+    if [ -n "$bad" ]; then echo "✗ setup-upgrade-15-to-6:$bad"; else echo "✓ setup-upgrade-15-to-6"; fi
+}
+
+check_setup_upgrade_15_to_6_ps() {  # TS-04
+    host_impls "setup-upgrade-15-to-6-ps"; bad=""
+    case " $HIMPLS " in *" ps "*) HIMPLS=ps; i=ps; tag=setup-upgrade-15-to-6-ps; CI=$tag; setup_upgrade_body ;;
+        *) echo "✓ setup-upgrade-15-to-6-ps (bỏ qua: bản ps không chạy được trên máy này)"; return 0 ;; esac
+    if [ -n "$bad" ]; then echo "✗ setup-upgrade-15-to-6-ps:$bad"; else echo "✓ setup-upgrade-15-to-6-ps"; fi
+}
+
+check_setup_rollback_6_to_15() {  # TS-05
+    host_impls "setup-rollback-6-to-15"; bad=""
+    case " $HIMPLS " in *" sh "*) HIMPLS=sh; i=sh; tag=setup-rollback-6-to-15; CI=$tag; setup_rollback_body ;;
+        *) echo "✓ setup-rollback-6-to-15 (bỏ qua: bản sh không chạy được trên máy này)"; return 0 ;; esac
+    if [ -n "$bad" ]; then echo "✗ setup-rollback-6-to-15:$bad"; else echo "✓ setup-rollback-6-to-15"; fi
+}
+
+check_setup_rollback_6_to_15_ps() {  # TS-06
+    host_impls "setup-rollback-6-to-15-ps"; bad=""
+    case " $HIMPLS " in *" ps "*) HIMPLS=ps; i=ps; tag=setup-rollback-6-to-15-ps; CI=$tag; setup_rollback_body ;;
+        *) echo "✓ setup-rollback-6-to-15-ps (bỏ qua: bản ps không chạy được trên máy này)"; return 0 ;; esac
+    if [ -n "$bad" ]; then echo "✗ setup-rollback-6-to-15-ps:$bad"; else echo "✓ setup-rollback-6-to-15-ps"; fi
+}
+
+check_setup_upgrade_keeps_user_file() {  # TS-07
+    host_impls "setup-upgrade-keeps-user"; bad=""; CI=setup-upgrade-keeps-user-file
+    case " $HIMPLS " in *" sh "*) setup_keeps_user_body ;;
+        *) echo "✓ setup-upgrade-keeps-user-file (bỏ qua: cần bản sh)"; return 0 ;; esac
+    if [ -n "$bad" ]; then echo "✗ setup-upgrade-keeps-user-file:$bad"; else echo "✓ setup-upgrade-keeps-user-file"; fi
 }
 
 check_installer() {  # install.ps1 / install.sh từ bản copy của repo ở đường dẫn có [ ] và dấu cách, HOME giả (GUARD_HOME).
@@ -613,7 +1210,7 @@ write_reviews() {  # $1 = feature dir — review chuyên gia + reviewer-plan (gh
     done
 }
 write_workplan() {  # $1 = root
-    printf '# Kế hoạch tổng\n## Hạng mục\n| ID | Hạng mục | Pipeline | Slug | Giai đoạn | Phụ thuộc | Agent | Cổng review | Trạng thái | Việc tiếp theo |\n|---|---|---|---|---|---|---|---|---|---|\n| W1 | Đăng nhập OTP | Feature | `login` | 5 | — | analyst | — | Đang làm | review |\n| W2 | Khoá OTP | Sửa lỗi | `bug-otp-khoa` | 1 | — | analyst | — | Đang làm | — |\n| W3 | Spec số dư | Automation | `so-du` | 4 | — | test-designer | — | Đang làm | — |\n' > "$1/docs/work-plan.md"
+    printf '# Kế hoạch tổng\n## Hạng mục\n| ID | Hạng mục | Pipeline | Slug | Giai đoạn | Phụ thuộc | Agent | Cổng review | Trạng thái | Việc tiếp theo |\n|---|---|---|---|---|---|---|---|---|---|\n| W1 | Đăng nhập OTP | Feature | `login` | 5 | — | analyst | — | Đang làm | review |\n| W2 | Khoá OTP | Sửa lỗi | `bug-otp-khoa` | 1 | — | analyst | — | Đang làm | — |\n| W3 | Spec số dư | Automation | `auto-so-du` | 4 | — | qc-engineer | — | Đang làm | — |\n' > "$1/docs/work-plan.md"
 }
 write_valid() {  # $1 = feature dir
     chmod u+w "$1"/*.md 2>/dev/null
@@ -833,6 +1430,12 @@ if [ -z "${CONF_WORKER:-}" ]; then
         check_setup "$ci" > "$T/setup-$ci.log" 2>&1 &
         check_installer "$ci" > "$T/installer-$ci.log" 2>&1 &
     done
+    setup_archive_skills > /dev/null 2>&1 || { echo "✗ archive-15: không giải nén git archive 2c38f07 skills"; FAILS=$((FAILS + 1)); }
+    check_setup_upgrade_15_to_6 > "$T/setup-upgrade-15-to-6.log" 2>&1 &
+    check_setup_upgrade_15_to_6_ps > "$T/setup-upgrade-15-to-6-ps.log" 2>&1 &
+    check_setup_rollback_6_to_15 > "$T/setup-rollback-6-to-15.log" 2>&1 &
+    check_setup_rollback_6_to_15_ps > "$T/setup-rollback-6-to-15-ps.log" 2>&1 &
+    check_setup_upgrade_keeps_user_file > "$T/setup-upgrade-keeps-user-file.log" 2>&1 &
 else
     for impl in $IMPLS; do build "$T/$impl"; done
 fi
@@ -935,6 +1538,41 @@ expect system_impact "Mức tổng 'Thấp' phải bằng mức cao nhất của
 expect system_impact "mức Cao cần 'Biện pháp'"
 expect system_impact "RESULT: PASS"
 
+# Lỗi đã gặp (R28, TS-121…TS-124): template đặt bảng thang mức (Mức | Dấu hiệu) trước bảng Khía cạnh, nhưng
+# check_system_impact lấy bảng đầu tiên của mục → điền đúng template vẫn báo thiếu đủ 7 khía cạnh.
+sys_impact_fixture() {  # $1 = thư mục feature, $2 = scale-first | aspect-first, $3 = khía cạnh bỏ đi (tuỳ chọn)
+    printf '%s\n' '| Mức | Dấu hiệu |' '|---|---|' '| Thấp | 1 module, rollback = revert |' '| Trung bình | nhiều module trong 1 service |' \
+        '| Cao | nhiều service/consumer |' '| Nghiêm trọng | tiền, bảo mật, không rollback được |' '' > "$T/sys-scale.md"
+    printf '%s\n' '| Khía cạnh | Mức | Căn cứ (bằng chứng) |' '|---|---|---|' \
+        '| Phạm vi hệ thống | Trung bình | module login + auth_api |' '| Người dùng | Trung bình | người nhập sai OTP |' '| Dữ liệu | Thấp | chỉ thêm bộ đếm |' \
+        '| Tiền / bảo mật | Trung bình | chạm luồng xác thực |' '| Tương thích | Thấp | không đổi API |' '| Hiệu năng | Thấp | 1 truy vấn thêm |' '| Vận hành & rollback | Thấp | revert |' '' \
+        | grep -v "^| ${3:-<none>} |" > "$T/sys-aspect.md"
+    if [ "$2" = scale-first ]; then set -- "$1" "$T/sys-scale.md" "$T/sys-aspect.md"; else set -- "$1" "$T/sys-aspect.md" "$T/sys-scale.md"; fi
+    { echo '### Mức độ ảnh hưởng hệ thống'; cat "$2" "$3"; echo '- **Mức tổng:** Trung bình'; } > "$T/sys.md"
+    write_valid "$1"
+    awk -v F="$T/sys.md" '/^## 8\. Output/ { while ((getline l < F) > 0) print l } { print }' "$1/analysis.md" > "$1/a.tmp" && cat "$1/a.tmp" > "$1/analysis.md"; rm -f "$1/a.tmp"
+    touch "$1"/reviews/*.md; touch "$1/reviews/reviewer-plan.md"
+}
+s_sys_order() {  # $3 = thứ tự bảng, $4 = khía cạnh bỏ đi
+    B="$2/docs/features/bug-otp-khoa"; mkdir -p "$B"; sys_impact_fixture "$B" "$3" "${4:-}"
+    run "$1" pipeline-check verify "$B" --stage plan; rm -rf "$B"
+}
+s_sys_order_template() { s_sys_order "$1" "$2" scale-first; }
+s_sys_order_aspect_first() { s_sys_order "$1" "$2" aspect-first; }
+s_sys_order_missing() { s_sys_order "$1" "$2" scale-first 'Hiệu năng'; }
+step system-impact-table-order-template s_sys_order_template              # TS-121, TS-122
+expect system-impact-table-order-template "RESULT: PASS"
+expect_not system-impact-table-order-template "thiếu khía cạnh"
+step system-impact-table-order-aspect-first s_sys_order_aspect_first      # TS-123
+expect system-impact-table-order-aspect-first "RESULT: PASS"
+expect_not system-impact-table-order-aspect-first "thiếu khía cạnh"
+step system-impact-table-order-missing s_sys_order_missing                # TS-124
+expect system-impact-table-order-missing "thiếu khía cạnh 'Hiệu năng' trong bảng mức độ ảnh hưởng hệ thống"
+for a in 'Phạm vi hệ thống' 'Người dùng' 'Dữ liệu' 'Tiền / bảo mật' 'Tương thích' 'Vận hành & rollback'; do
+    expect_not system-impact-table-order-missing "thiếu khía cạnh '$a'"
+done
+expect system-impact-table-order-missing "RESULT: FAIL (1 lỗi)"   # đúng 1 dòng: không in trùng, không thêm khía cạnh
+
 # Lỗi đã gặp: dòng # trong code fence (``` hoặc ~~~) bị coi là heading → cắt mục 5 và khối TS-01; placeholder trong ~~~ bị bắt.
 s_fence() {
     A="$2/$F/analysis.md"; C="$2/$F/acceptance.md"
@@ -964,6 +1602,151 @@ expect placeholder "placeholder chưa điền: <tên file log>"
 expect_not placeholder "placeholder chưa điền: < 0"
 expect_not placeholder "placeholder chưa điền: <br"
 expect_not placeholder "placeholder chưa điền: <https"
+
+write_waves_snap_tasks() {  # $1 = feature dir — 4 task implementer todo, path tách, chưa có mục waves
+    cat > "$1/tasks.md" <<'EOF'
+# Waves snap — Task breakdown
+## Tổng quan
+| # | Task | Output chính | Scenario | Phụ thuộc | Agent | Review code | Kích thước | Trạng thái |
+|---|---|---|---|---|---|---|---|---|
+| T1 | Tạo file a | a.ts | TS-01 | — | implementer | Không | S | todo |
+| T2 | Tạo file b | b.ts | TS-01 | — | implementer | Không | S | todo |
+| T3 | Tạo file c | c.ts | TS-02 | — | implementer | Không | S | todo |
+| T4 | Tạo file d | d.ts | TS-02 | — | implementer | Không | S | todo |
+
+## Chi tiết task
+
+### T1 — Tạo file a
+- **Mục tiêu:** tạo a.ts
+- **Scenario:** TS-01
+- **Input:** —
+- **Output:**
+
+| Thao tác | Đường dẫn | Nội dung cụ thể |
+|---|---|---|
+| tạo | `src/a.ts` | a |
+
+- **Cách làm:** 1. tạo file
+- **Done khi:** - [ ] x
+- **Ngoài phạm vi:** —
+- **Rủi ro / giả định:** Không có
+
+### T2 — Tạo file b
+- **Mục tiêu:** tạo b.ts
+- **Scenario:** TS-01
+- **Input:** —
+- **Output:**
+
+| Thao tác | Đường dẫn | Nội dung cụ thể |
+|---|---|---|
+| tạo | `src/b.ts` | b |
+
+- **Cách làm:** 1. tạo file
+- **Done khi:** - [ ] x
+- **Ngoài phạm vi:** —
+- **Rủi ro / giả định:** Không có
+
+### T3 — Tạo file c
+- **Mục tiêu:** tạo c.ts
+- **Scenario:** TS-02
+- **Input:** —
+- **Output:**
+
+| Thao tác | Đường dẫn | Nội dung cụ thể |
+|---|---|---|
+| tạo | `src/c.ts` | c |
+
+- **Cách làm:** 1. tạo file
+- **Done khi:** - [ ] x
+- **Ngoài phạm vi:** —
+- **Rủi ro / giả định:** Không có
+
+### T4 — Tạo file d
+- **Mục tiêu:** tạo d.ts
+- **Scenario:** TS-02
+- **Input:** —
+- **Output:**
+
+| Thao tác | Đường dẫn | Nội dung cụ thể |
+|---|---|---|
+| tạo | `src/d.ts` | d |
+
+- **Cách làm:** 1. tạo file
+- **Done khi:** - [ ] x
+- **Ngoài phạm vi:** —
+- **Rủi ro / giả định:** Không có
+EOF
+}
+
+append_waves_snap_section() {  # $1 = tasks.md, $2 = N đợt, $3 = file output waves (text)
+    awk -v n="$2" -v wf="$3" '
+        /^## Chi tiết task/ && !ins {
+            print "## Đợt triển khai (waves)"
+            print ""
+            print "**Snapshot:** 2026-12-07 · lệnh: pipeline-check waves"
+            print "**Tóm tắt:** " n " đợt · 4 task chưa xong · Giao ngay đợt 1: T1, T2, T3, T4"
+            print ""
+            print "| Đợt | Task (song song) | Agent | Ràng buộc file / ghi chú |"
+            print "|---|---|---|---|"
+            print "| 1 | T1, T2, T3, T4 | implementer | không chung Đường dẫn Output |"
+            print ""
+            print "```text"
+            while ((getline l < wf) > 0) print l
+            close(wf)
+            print "```"
+            print ""
+            ins = 1
+        }
+        { print }
+    ' "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"
+}
+
+s_plan_waves_snap() {
+    B="$2/docs/features/waves-snap-t"
+    rm -rf "$B"
+    mkdir -p "$B"
+    sed -e 's/^- \*\*Tính năng:\*\* login$/- **Tính năng:** waves-snap-t/' \
+        -e 's|docs/features/login|docs/features/waves-snap-t|g' \
+        "$2/$F/analysis.md" > "$B/analysis.md"
+    cp "$2/$F/acceptance.md" "$B/"
+    write_reviews "$B"
+    for _rw in solution-architect tech-lead qc-manager ui-ux-engineer technical-consultant reviewer-plan; do touch "$B/reviews/$_rw.md"; done
+    write_waves_snap_tasks "$B"
+    grep -q '`waves-snap-t`' "$2/docs/work-plan.md" || printf '| W9 | Waves snap test | Feature | `waves-snap-t` | 5 | — | analyst | — | Đang làm | — |\n' >> "$2/docs/work-plan.md"
+    "$1" pipeline-check waves "$B" > "$B/waves.out" 2>&1 || true
+    WN=$(grep -oE 'PASS \([0-9]+ đợt' "$B/waves.out" | grep -oE '[0-9]+' | head -1)
+    [ -z "$WN" ] && WN=1
+    append_waves_snap_section "$B/tasks.md" "$WN" "$B/waves.out"
+    touch "$B/reviews/reviewer-plan.md"
+    grep -q '## Đợt triển khai (waves)' "$B/tasks.md" && echo 'Đợt triển khai (waves)'
+    run "$1" pipeline-check verify "$B" --stage plan
+    rm -rf "$B"
+}
+s_plan_waves_snap_bad_n() {
+    B="$2/docs/features/waves-snap-t"
+    rm -rf "$B"
+    mkdir -p "$B"
+    sed -e 's/^- \*\*Tính năng:\*\* login$/- **Tính năng:** waves-snap-t/' \
+        -e 's|docs/features/login|docs/features/waves-snap-t|g' \
+        "$2/$F/analysis.md" > "$B/analysis.md"
+    cp "$2/$F/acceptance.md" "$B/"
+    write_reviews "$B"
+    for _rw in solution-architect tech-lead qc-manager ui-ux-engineer technical-consultant reviewer-plan; do touch "$B/reviews/$_rw.md"; done
+    write_waves_snap_tasks "$B"
+    grep -q '`waves-snap-t`' "$2/docs/work-plan.md" || printf '| W9 | Waves snap test | Feature | `waves-snap-t` | 5 | — | analyst | — | Đang làm | — |\n' >> "$2/docs/work-plan.md"
+    "$1" pipeline-check waves "$B" > "$B/waves.out" 2>&1 || true
+    WN=$(grep -oE 'PASS \([0-9]+ đợt' "$B/waves.out" | grep -oE '[0-9]+' | head -1)
+    [ -z "$WN" ] && WN=1
+    append_waves_snap_section "$B/tasks.md" "$WN" "$B/waves.out"
+    sed 's/\*\*Tóm tắt:\*\* [0-9][0-9]* đợt/**Tóm tắt:** 99 đợt/' "$B/tasks.md" > "$B/t.tmp" && cat "$B/t.tmp" > "$B/tasks.md" && rm -f "$B/t.tmp"
+    run "$1" pipeline-check verify "$B" --stage plan
+    rm -rf "$B"
+}
+step plan_waves_snap s_plan_waves_snap
+expect plan_waves_snap "Đợt triển khai (waves)"
+expect plan_waves_snap "RESULT: PASS"
+step plan_waves_snap_bad_n s_plan_waves_snap_bad_n
+expect plan_waves_snap_bad_n "không khớp waves hiện tại"
 
 section plan2 setup_login
 s_arch() {  # 6.4 độ phù hợp kiến trúc + field mục 2
@@ -1023,6 +1806,22 @@ expect_not gates "thiếu rate limit"
 expect_not gates "tên task dài"
 expect gates "docs/work-plan.md: chưa có hạng mục cho login"
 expect gates "reviews/reviewer-plan.md: cũ hơn analysis.md"
+expect gates "reviews/reviewer-plan.md: cũ hơn tasks.md"   # P1 của T7: trước freeze vẫn so thời gian
+expect_not gates "handoff"                                  # TS-92: fixture không có handoff/ → không lỗi mới
+
+s_reviews_unknown_verify() {  # TS-81: reviews/ lạ → WARN, RESULT và exit như khi không có file
+    run "$1" pipeline-check verify "$2/$F" --stage plan > "$T/ru.o" 2>&1; echo "không file | exit=$?"; sed 's/^/không file | /' "$T/ru.o"
+    echo "# phương án" > "$2/$F/reviews/technical-consultant-options.md"
+    run "$1" pipeline-check verify "$2/$F" --stage plan > "$T/ru.o" 2>&1; echo "có file | exit=$?"; sed 's/^/có file | /' "$T/ru.o"
+    rm -f "$2/$F/reviews/technical-consultant-options.md"
+}
+step reviews-unknown-verify s_reviews_unknown_verify
+expect reviews-unknown-verify "không file | exit=0"
+expect reviews-unknown-verify "không file | RESULT: PASS"
+expect reviews-unknown-verify "có file | WARN reviews/technical-consultant-options.md: file lạ"
+expect reviews-unknown-verify "có file | exit=0"
+expect reviews-unknown-verify "có file | RESULT: PASS"
+expect_not reviews-unknown-verify "không file | WARN"
 
 # Lỗi đã gặp: hạng mục khớp chuỗi con của slug (login-v2 thoả login); dòng bảng thụt bằng tab bị bỏ ở bản sh.
 s_workplan_word() {
@@ -1049,6 +1848,26 @@ expect freeze "FROZEN v1, read-only"
 
 s_freeze_file() { sed 's/[0-9a-f]\{64\}/<SHA>/' "$2/$F/freeze.ini"; }
 step freeze_file s_freeze_file
+
+# Lỗi có sẵn từ 2c38f07 (P1 của T7, S3 — verify-T6): freeze ghi lại acceptance.md (DRAFT → FROZEN) sau reviewer-plan nên
+# verify --stage plan luôn báo "cũ hơn acceptance.md" với hồ sơ đã freeze. Sau freeze (hash acceptance khớp) không so thời
+# gian; acceptance lệch hash vẫn so; lệnh freeze (đóng băng lại) vẫn so tasks.md sửa sau review.
+s_plan_frozen() {
+    hf_lbl() { run "$1" pipeline-check "$3" "$4" ${5:+"$5"} ${6:+"$6"} > "$T/pf.o" 2>&1; echo "$2 | exit=$?"; sed "s/^/$2 | /" "$T/pf.o"; }
+    hf_lbl "$1" "sau freeze" verify "$2/$F" --stage plan
+    X="$2/pfx/docs/features/login"; mkdir -p "$2/pfx/docs/features"; cp -Rp "$2/$F" "$X"   # gốc project vẫn là $2 (lint/spec đóng băng khớp)
+    touch "$X/tasks.md"; hf_lbl "$1" "tasks sửa sau freeze" verify "$X" --stage plan
+    hf_lbl "$1" "đóng băng lại" freeze "$X"
+    chmod u+w "$X/acceptance.md"; echo "lệch" >> "$X/acceptance.md"; hf_lbl "$1" "acceptance lệch hash" verify "$X" --stage plan
+    chmod -R u+w "$2/pfx"; rm -rf "$2/pfx"
+}
+step plan_frozen s_plan_frozen
+expect plan_frozen "sau freeze | RESULT: PASS"
+expect_not plan_frozen "sau freeze | reviews/reviewer-plan.md: cũ hơn"
+expect_not plan_frozen "tasks sửa sau freeze | reviews/reviewer-plan.md: cũ hơn"
+expect plan_frozen "đóng băng lại | reviews/reviewer-plan.md: cũ hơn tasks.md"
+expect_not plan_frozen "đóng băng lại | reviews/reviewer-plan.md: cũ hơn acceptance.md"
+expect plan_frozen "acceptance lệch hash | reviews/reviewer-plan.md: cũ hơn acceptance.md"
 
 s_done_nolog() { chmod u+w "$2/$F/tasks.md"; add_results "$2/$F"; run "$1" pipeline-check verify "$2/$F" --stage done; }
 step done_nolog s_done_nolog
@@ -1085,6 +1904,29 @@ expect done "RESULT: PASS"
 expect done "reviews/reviewer-done.md: cũ hơn src/features/login/data/auth_api.ts"
 expect done_nolog "reviews/reviewer-done.md: thiếu review của reviewer-done"
 
+# TS-25 (R6, U4): hồ sơ cũ — file review đặt tên theo vai cũ (solution-architect, tech-lead, qc-manager, ...) + cổng
+# reviewer-done bản 0.0.4 — qua verify --stage done như trước khi gộp agent: đủ → PASS, CHƯA ĐẠT / thiếu → báo như cũ.
+s_gates_legacy_reviews_done() {
+    # Lượt đủ chạy cuối: verify done FAIL xoá done_at, bước sau (cleanup_none) cần done_at.
+    R="$2/$F/reviews"; ls "$R"; cp "$R/reviewer-done.md" "$2/rd.bak"
+    rm "$R/reviewer-done.md"
+    echo "== thiếu"; run "$1" pipeline-check verify "$2/$F" --stage done
+    sed 's/^- \*\*Kết luận:\*\* ĐẠT/- **Kết luận:** CHƯA ĐẠT/' "$2/rd.bak" > "$R/reviewer-done.md"
+    echo "== chưa đạt"; run "$1" pipeline-check verify "$2/$F" --stage done
+    cat "$2/rd.bak" > "$R/reviewer-done.md"; rm "$2/rd.bak"
+    echo "== đủ"; run "$1" pipeline-check verify "$2/$F" --stage done
+}
+step gates-legacy-reviews-done s_gates_legacy_reviews_done
+expect gates-legacy-reviews-done "solution-architect.md"
+expect gates-legacy-reviews-done "tech-lead.md"
+expect gates-legacy-reviews-done "qc-manager.md"
+expect gates-legacy-reviews-done "RESULT: PASS"
+expect gates-legacy-reviews-done "reviews/reviewer-done.md: Kết luận CHƯA ĐẠT — xử lý phát hiện rồi review lại"
+expect gates-legacy-reviews-done "reviews/reviewer-done.md: thiếu review của reviewer-done (cổng hoàn thành, bắt buộc)"
+expect_not gates-legacy-reviews-done "thiếu review của tech-lead"
+expect_not gates-legacy-reviews-done "thiếu review của qc-manager"
+expect_not gates-legacy-reviews-done "thiếu review của solution-architect"
+
 s_done_at() { grep -c '^done_at = ' "$2/$F/freeze.ini"; }
 step done_at s_done_at
 
@@ -1100,8 +1942,12 @@ setup_lint() {  # trạng thái như sau bước done của section main: featur
     done
 }
 section lintp setup_lint
-s_lint() { run "$1" pipeline-check lint --project "$2" --tail 1; }
+s_lint() { run "$1" pipeline-check lint --project "$2" --scope full --tail 1; }
 step lint s_lint
+s_lint_task() { run "$1" pipeline-check lint --project "$2" --scope task --tail 5; }
+step lint_task s_lint_task
+expect_not lint_task "conformance.sh"
+expect_not lint_task "CONFORMANCE:"
 expect lint "ARCH-02 dựa vào nhóm lint 'depcruise'"
 expect lint "DIR-02 dựa vào 'structure.ignored'"
 expect lint "trùng rule ID NAME-01"
@@ -1285,11 +2131,13 @@ EOF
 }
 step waves s_waves
 expect waves "Giao ngay: T2"
+expect waves "BATCH: 1 implementer"
 expect waves "Bị chặn: T5"
 expect waves "Đợt 1: T2 (đang chạy), T4"
 expect waves "Đợt 2: T3"
 expect waves "Chờ task bị chặn: T6, T7"
 expect waves "Giao ngay: T4"
+expect waves "BATCH: 1 implementer"
 expect waves "RESULT: PASS (2 đợt, 6 task chưa xong)"
 expect waves "Đã xong: T1"
 expect waves "Đợt 1: T2"
@@ -1612,7 +2460,7 @@ guard_case() {  # $1 = impl, $2 = root, $3 = client, $4 = json → in exit code 
     printf '%s' "$4" | run "$1" guard-acceptance --client "$3" > "$T/g.out" 2> "$T/g.err"
     echo "exit=$? out=$(cat "$T/g.out")"; tr -d '\r' < "$T/g.err" | head -n 2
 }
-G=docs/features/so-du
+G=docs/features/auto-so-du
 write_gauge_feature() {  # $1 = root
     r=$1; g="$r/$G"; mkdir -p "$g" "$r/specs/vi/so-du"
     cat > "$g/analysis.md" <<'EOF'
@@ -1730,7 +2578,7 @@ EOF
 EOF
     printf '# Số dư ví\n\nTags: api, so-du\n\n## chủ ví xem được số dư\nTags: ts-01, s1, a2\n\n* xem số dư hợp lệ của ví "của mình"\n' > "$r/specs/vi/so-du/xem-so-du.spec"
     printf '# xem số dư hợp lệ của ví <whose>\n* gửi request xem số dư ví <whose>\n' > "$r/specs/vi/so-du/so-du.cpt"
-    write_workplan "$r"; write_reviews "$g"
+    write_workplan "$r"; pw_add "$r" auto-so-du; write_reviews "$g"
     sed 's/kế hoạch/hoàn thành/' "$g/reviews/reviewer-plan.md" > "$g/reviews/reviewer-done.md"
 }
 s_g_plan() { write_gauge_feature "$2"; run "$1" pipeline-check verify "$2/$G" --stage plan; }
@@ -1774,7 +2622,7 @@ s_g_guard() {
 
 step g_guard s_g_guard
 section gauge
-expect g_guard "specs/vi/so-du/xem-so-du.spec: spec/concept Gauge đã đóng băng cùng acceptance của so-du (chưa hoàn thành) — cấm sửa."
+expect g_guard "specs/vi/so-du/xem-so-du.spec: spec/concept Gauge đã đóng băng cùng acceptance của auto-so-du (chưa hoàn thành) — cấm sửa."
 expect g_guard "specs/vi/so-du/so-du.cpt: spec/concept Gauge đã đóng băng"
 expect g_guard "specs/vi/../vi/so-du/xem-so-du.spec: spec/concept Gauge đã đóng băng"
 
@@ -2246,6 +3094,93 @@ s_agents_bracket() {
 step agents_bracket s_agents_bracket
 expect agents_bracket "WRITE skills/sj96-workflow-setup/generated/cursor/a1.md"
 expect agents_bracket "RESULT: PASS (0 file thay đổi)"
+
+# R26, R16, BR-16 (TS-99 bước 1–2, TS-100, TS-101): agents-sync đọc flow.conf, gom dòng bước theo người làm thành mục
+# "Output theo vai" (marker flow:begin/flow:end, trước mục Phạm vi) ở nguồn + 4 bản sinh; agent không có dòng → không có mục;
+# --check bắt mục lệch flow.conf cả hai chiều; dòng flow.conf sai cột / người làm không có agent → ERROR.
+s_agents_flow() {
+    r="$2/af"; A="$r/skills/sj96-workflow-setup/agents"; G="$r/skills/sj96-workflow-setup/generated"
+    mkdir -p "$A" "$r/skills/sk-a" "$r/skills/sk-b" "$r/skills/sj96-work-pipeline"
+    touch "$r/skills/sk-a/SKILL.md" "$r/skills/sk-b/SKILL.md"
+    printf 'zone.x = x/**\nagent.analyst.read = x\nagent.analyst.write = x\nagent.qc-engineer.read = x\nagent.qc-engineer.write = x\nagent.verifier.read = x\nagent.verifier.write = x\n' > "$r/skills/sj96-work-pipeline/scope.conf"
+    FL="$r/skills/sj96-work-pipeline/flow.conf"
+    printf '%s\n' '# chú thích | có | dấu | gạch' 'pipeline.Feature = SKILL.md' 'pipeline.Sửa lỗi = pipelines/bugfix.md' '' \
+        'Feature | 1 | 1-2-phan-tich | analyst | | | | analysis.md | templates/feature-analysis.md | handoff/1-2-phan-tich.md | verify:analysis' \
+        'Feature | 3 | 4-acceptance | qc-engineer | | cau-hoi, checkpoint-1 | | acceptance.md (+ spec), x | templates/acceptance.md | handoff/4-acceptance.md | verify:acceptance' \
+        'Sửa lỗi | 1 | 1-2-phan-tich | analyst | Công nghệ mới=Có | | release | - | - | handoff/1-2-phan-tich.md | handoff:1-2-phan-tich' > "$FL"
+    for a in analyst qc-engineer verifier; do write_agent "$r" "$a" sonnet "Agent $a"; done
+    cp "$FL" "$r/flow.bak"
+    command -v dash > /dev/null 2>&1 && SH=dash
+    run "$1" agents-sync --root "$r" > "$r/o"; echo "sync exit=$?"; sed 's/^/sync: /' "$r/o"
+    for a in analyst qc-engineer; do sed -n '/^<!-- flow:begin/,/^<!-- flow:end -->/p' "$A/$a.md" | sed "s/^/$a| /"; done
+    for g in agents/analyst.md agents/qc-engineer.md agents/verifier.md generated/cursor/analyst.md generated/codex/analyst.toml \
+        generated/opencode/analyst.md generated/copilot/analyst.agent.md generated/codex/verifier.toml; do
+        f="$r/skills/sj96-workflow-setup/$g"
+        echo "$g rows=$(sed -n '/^<!-- flow:begin/,/^<!-- flow:end -->/p' "$f" | grep -c '^- ') begin=$(grep -c 'flow:begin' "$f") before-scope=$(awk '/flow:end/ { e = NR } /scope:begin/ { s = NR } END { print (e && e < s) ? 1 : 0 }' "$f")"
+    done
+    # sh = ps từng byte (TS-101): checksum mọi file nguồn + bản sinh — step so output hai bản.
+    for f in "$A"/*.md "$G"/*/*; do echo "sum $(cksum < "$f") ${f#$r/}"; done
+    for a in analyst qc-engineer verifier; do cp "$A/$a.md" "$r/$a.bak"; done
+    ck() {  # $1 = nhãn → chạy --check, in output có tiền tố nhãn
+        run "$impl" agents-sync --root "$r" --check > "$r/o"; echo "$1: exit=$?"; sed "s/^/$1: /" "$r/o"
+        for a in analyst qc-engineer verifier; do cp "$r/$a.bak" "$A/$a.md"; done; cp "$r/flow.bak" "$FL"
+    }
+    impl=$1
+    ck ok
+    sed 's/verify:analysis/verify:tay/' "$r/analyst.bak" > "$A/analyst.md"; ck a          # (a) sửa tay một dòng của mục
+    printf '%s\n' 'Feature | 4 | them | qc-engineer | | | | x.md | - | - | file:x.md' >> "$FL"; ck b   # (b) flow.conf thêm dòng, chưa sync
+    grep -v '^- Sửa lỗi' "$r/analyst.bak" > "$A/analyst.md"; ck c                          # (c) xoá dòng Sửa lỗi khỏi mục
+    ck ok2
+    printf '%s\n' 'Feature | 1 | thieu | analyst | | | | - | - | -' 'Feature | 1 | x | planner | | | | - | - | - | tasks' >> "$FL"
+    run "$1" agents-sync --root "$r" > "$r/o"; echo "err: exit=$?"; sed 's/^/err: /' "$r/o"
+}
+step agents_flow s_agents_flow
+expect agents_flow "sync exit=0"
+expect agents_flow 'analyst| ## Output theo vai'
+expect agents_flow 'analyst| - Feature · `1-2-phan-tich` → analysis.md (template templates/feature-analysis.md) + handoff/1-2-phan-tich.md · xong khi verify:analysis'
+expect agents_flow 'analyst| - Sửa lỗi · `1-2-phan-tich` (khi Công nghệ mới=Có) → handoff/1-2-phan-tich.md · xong khi handoff:1-2-phan-tich'
+expect agents_flow 'qc-engineer| - Feature · `4-acceptance` → acceptance.md (+ spec), x (template templates/acceptance.md) + handoff/4-acceptance.md · xong khi verify:acceptance'
+expect agents_flow "agents/analyst.md rows=2 begin=1 before-scope=1"
+expect agents_flow "agents/qc-engineer.md rows=1 begin=1 before-scope=1"
+expect agents_flow "agents/verifier.md rows=0 begin=0"
+expect agents_flow "generated/cursor/analyst.md rows=2 begin=1 before-scope=1"
+expect agents_flow "generated/codex/analyst.toml rows=2 begin=1 before-scope=1"
+expect agents_flow "generated/opencode/analyst.md rows=2 begin=1 before-scope=1"
+expect agents_flow "generated/copilot/analyst.agent.md rows=2 begin=1 before-scope=1"
+expect agents_flow "generated/codex/verifier.toml rows=0 begin=0"
+expect agents_flow "ok: RESULT: PASS (0 file thay đổi)"
+expect agents_flow "a: STALE skills/sj96-workflow-setup/agents/analyst.md"
+expect agents_flow "a: exit=1"
+expect_not agents_flow "a: STALE skills/sj96-workflow-setup/agents/qc-engineer.md"
+expect agents_flow "b: STALE skills/sj96-workflow-setup/agents/qc-engineer.md"
+expect agents_flow "b: STALE skills/sj96-workflow-setup/generated/codex/qc-engineer.toml"
+expect agents_flow "b: exit=1"
+expect_not agents_flow "b: STALE skills/sj96-workflow-setup/agents/analyst.md"
+expect agents_flow "c: STALE skills/sj96-workflow-setup/agents/analyst.md"
+expect agents_flow "c: exit=1"
+expect agents_flow "ok2: RESULT: PASS (0 file thay đổi)"
+expect agents_flow "err: ERROR skills/sj96-work-pipeline/flow.conf:8: cần 11 cột, có 10"
+expect agents_flow "err: ERROR skills/sj96-work-pipeline/flow.conf:9: người làm 'planner' không có trong skills/sj96-workflow-setup/agents/"
+expect agents_flow "err: exit=1"
+
+# TS-02 (R1): file sinh mất nguồn → --check FAIL; sync xoá; --check PASS.
+s_agents_orphan() {
+    ROOT=$(cd "$HERE/../../.." && pwd)
+    r="$2/ao"; mkdir -p "$r"
+    cp -R "$ROOT/skills" "$r/skills"
+    printf '# Sinh bởi agents-sync từ skills/sj96-workflow-setup/agents/planner.md\n' > "$r/skills/sj96-workflow-setup/generated/cursor/planner.md"
+    echo "== check1"; run "$1" agents-sync --root "$r" --check; echo "check1 exit=$?"
+    echo "== sync"; run "$1" agents-sync --root "$r"; echo "sync exit=$?"
+    if [ -f "$r/skills/sj96-workflow-setup/generated/cursor/planner.md" ]; then echo "orphan=still"; else echo "orphan=gone"; fi
+    echo "== check2"; run "$1" agents-sync --root "$r" --check; echo "check2 exit=$?"
+}
+step agents_orphan s_agents_orphan
+expect agents_orphan "ORPHAN skills/sj96-workflow-setup/generated/cursor/planner.md"
+expect agents_orphan "check1 exit=1"
+expect agents_orphan "REMOVE skills/sj96-workflow-setup/generated/cursor/planner.md"
+expect agents_orphan "orphan=gone"
+expect agents_orphan "check2 exit=0"
+expect agents_orphan "RESULT: PASS (0 file thay đổi)"
 
 # ---------- cài hook (HOME giả) ----------
 section install
@@ -2774,14 +3709,701 @@ expect pipes_report_bad "rv-old reviews/reviewer-done.md: cũ hơn report.md —
 expect pipes_report_bad "rv-old reviews/reviewer-done.md: cũ hơn analysis.md"
 expect pipes_report_bad "rel-old reviews/reviewer-done.md: cũ hơn prod-runs.md — reviewer đánh giá lại trên phiên bản cuối"
 expect pipes_report_bad "rv-nodone reviews/reviewer-done.md: thiếu review của reviewer-done (cổng hoàn thành, bắt buộc)"
-expect pipes_report_bad "rv-nowp docs/work-plan.md: chưa có hạng mục cho rv-nowp — agent planner cập nhật"
+expect pipes_report_bad "rv-nowp docs/work-plan.md: chưa có hạng mục cho rv-nowp — agent analyst cập nhật"
+expect_not pipes_report_bad "agent planner"
 expect pipes_report_bad "req-bad analysis.md: thiếu mục '## 9. Mâu thuẫn'"
 expect_not pipes_report_bad "req-bad report.md"
+
+# ---------- next (T5 — TS-54…TS-64, TS-70, TS-71, TS-74, TS-75, TS-77…TS-79, TS-153, TS-154, TS-168; quyết định điều phối
+# viên 2026-12-02: bước final xong theo verify done chỉ còn lỗi reviewer-done). Fixture dạng dữ liệu: mỗi hồ sơ một thư mục
+# docs/features/<fixture>/ dựng từ hồ sơ login hợp lệ (write_valid) rồi sửa đúng trạng thái của scenario; kỳ vọng là chuỗi phải
+# có/không có trong khối của hồ sơ đó (mỗi dòng output gắn "<fixture> <thứ tự> | "). Mọi fixture so sh ↔ ps bằng MỘT lần gọi
+# mỗi bản (nhiều hồ sơ — technical-consultant #4); chỉ lỗi/exit riêng mới gọi riêng.
+NXTASKFX="next-10a next-10b next-10c next-10d next-11 next-11r next-11rn next-11b next-11w next-12"
+NXFIXTURES="next-01 next-02 next-03 next-04 next-cp1-legacy next-05 next-06 next-cp1-inferred-a next-cp1-inferred-b next-07a next-07b next-07c next-08 next-09 next-err-1 $NXTASKFX next-13 next-14 next-15a next-15b"
+nx_sed() {  # $1 = hồ sơ, $2 = file, còn lại = tham số sed
+    d=$1; f=$2; shift 2; sed "$@" "$d/$f" > "$d/x.tmp" && cat "$d/x.tmp" > "$d/$f"; rm -f "$d/x.tmp"
+}
+nx_ho() {  # $1 = hồ sơ, còn lại = ID bước → handoff/<ID>.md hợp lệ (T7: verify kiểm handoff có mặt — Agent: = chủ bước, đủ 4 mục)
+    d=$1; shift; mkdir -p "$d/handoff"
+    for h in "$@"; do
+        case $h in 4-acceptance) a=qc-engineer ;; review-*) a=reviewer ;; final|verify-*) a=verifier ;; T*) a=implementer ;; *) a=analyst ;; esac
+        hf_file "$d/handoff/$h.md" "$a" "$h"
+    done
+}
+hf_file() {  # $1 = file, $2 = Agent (- = bỏ dòng), $3 = Bước, $4 = dòng thêm sau Bước (rỗng = không), $5 = số dòng (đệm trong mục Quyết định)
+    { echo "# Handoff — $3"; [ "$2" = - ] || echo "Agent: $2"; echo "Bước: $3"; [ -n "${4:-}" ] && echo "$4"
+      printf '\n## Quyết định\n- x\n\n## File đã ghi\n- x\n\n## Agent sau cần biết\n- x\n\n## Câu hỏi mở\n- Không có\n'; } > "$1"
+    hfn=$(grep -c '' "$1"); hfk=$(( ${5:-0} - hfn ))
+    [ "$hfk" -gt 0 ] && awk -v k="$hfk" '{ print } /^## Quyết định$/ { for (i = 0; i < k; i++) print "- thêm " i }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+    return 0
+}
+nx_status() { nx_sed "$1" analysis.md "s/^> Trạng thái: .*$/> Trạng thái: $2/"; }   # $1 = hồ sơ, $2 = trạng thái
+nx_fresh() { [ -d "$1/reviews" ] || return 0; touch "$1"/reviews/*.md; [ -f "$1/reviews/reviewer-plan.md" ] && touch "$1/reviews/reviewer-plan.md"; return 0; }
+nx_level() {  # $1 = hồ sơ, $2 = mức tổng (Trung bình | Cao) → thêm bảng mức độ ảnh hưởng hệ thống trước mục 8
+    printf '%s\n' '### Mức độ ảnh hưởng hệ thống' '| Khía cạnh | Mức | Căn cứ (bằng chứng) |' '|---|---|---|' \
+        "| Phạm vi hệ thống | $2 | 2 module |" '| Người dùng | Thấp | ít người |' '| Dữ liệu | Thấp | không đổi schema |' \
+        '| Tiền / bảo mật | Thấp | không chạm |' '| Tương thích | Thấp | không đổi API |' '| Hiệu năng | Thấp | như cũ |' \
+        '| Vận hành & rollback | Thấp | revert |' "- **Mức tổng:** $2" '- **Biện pháp:** flag otp_login, rollback đã thử' > "$1/sys.md"
+    awk -v F="$1/sys.md" '/^## 8\. Output/ { while ((getline l < F) > 0) print l } { print }' "$1/analysis.md" > "$1/a.tmp" && cat "$1/a.tmp" > "$1/analysis.md"
+    rm -f "$1/a.tmp" "$1/sys.md"
+}
+nx_mk() {  # $1 = root, $2 = slug → hồ sơ Feature hợp lệ như login: Tính năng = slug, Đổi UI/UX: Không, Trạng thái: Đã xác nhận
+    d="$1/docs/features/$2"; mkdir -p "$d"; write_valid "$d"
+    nx_sed "$d" analysis.md -e "s/^- \*\*Tính năng:\*\* login$/- **Tính năng:** $2/" -e 's/^- \*\*Đổi UI\/UX:\*\* Có.*$/- **Đổi UI\/UX:** Không/' -e '1a\
+> Trạng thái: Đã xác nhận'
+}
+nx_tmd() {  # $1 = hồ sơ, $2 = cột tuỳ chọn (ar = Agent + Review code, a = Agent, r = Review code, - = không), còn lại = "T<n>;trạng thái;agent;review code;phụ thuộc;file Output"
+    d=$1; m=$2; shift 2; h=""; s=""
+    case $m in ar) h=" Agent | Review code |"; s="---|---|" ;; a) h=" Agent |"; s="---|" ;; r) h=" Review code |"; s="---|" ;; esac
+    { echo "# x — Task breakdown"; echo "## Tổng quan"; echo "| # | Task | Output chính | Scenario | Phụ thuộc |$h Kích thước | Trạng thái |"; echo "|---|---|---|---|---|$s---|---|"
+      for t in "$@"; do IFS=';' read -r id st ag rc dp f <<EOF
+$t
+EOF
+        c=""; case $m in ar) c=" $ag | $rc |" ;; a) c=" $ag |" ;; r) c=" $rc |" ;; esac
+        echo "| $id | Làm $id | $f | TS-01, TS-02 | $dp |$c S | $st |"; done
+      echo; echo "## Chi tiết task"
+      for t in "$@"; do IFS=';' read -r id st ag rc dp f <<EOF
+$t
+EOF
+        printf '\n### %s — Làm %s\n- **Mục tiêu:** x đo được\n- **Scenario:** TS-01, TS-02\n- **Input:** —\n- **Output:**\n\n| Thao tác | Đường dẫn | Nội dung cụ thể |\n|---|---|---|\n| sửa | `%s` | `f(): void` |\n\n- **Cách làm:**\n  1. làm\n- **Done khi:**\n  - [ ] `npm test` PASS\n- **Ngoài phạm vi:** không\n- **Rủi ro / giả định:** Không có\n' "$id" "$id" "$f"; done
+    } > "$d/tasks.md"
+}
+. "$HERE/next-pipe-fixtures.sh"
+nx_build() {  # $1 = root — mọi fixture của section next
+    r=$1; R="$r/docs/features"; mkdir -p "$R"; echo "# next fixture" > "$r/docs/pipeline.conf"
+    printf 'lint.mark = touch %s/linted\n' "$r" >> "$r/docs/pipeline.conf"   # TS-78: next không chạy lint (file đánh dấu không xuất hiện)
+    mkdir -p "$r/src/features/login/data"; echo "x" > "$r/src/features/login/data/auth_api.ts"
+    mkdir -p "$R/next-01"                                                       # TS-54: hồ sơ rỗng
+    nx_mk "$r" next-02; rm -rf "$R/next-02/acceptance.md" "$R/next-02/tasks.md" "$R/next-02/reviews"; nx_status "$R/next-02" Draft
+    nx_sed "$R/next-02" analysis.md 's/| 60s — user 2026-11-29 |$/| |/'      # TS-55: 1 câu hỏi chưa có Trả lời
+    nx_mk "$r" next-03; rm -rf "$R/next-03/acceptance.md" "$R/next-03/tasks.md" "$R/next-03/reviews"; nx_status "$R/next-03" Draft   # TS-56
+    for s in next-04 next-cp1-legacy; do                                         # TS-57, TS-153: mục 6.4 trống
+        nx_mk "$r" $s; rm -rf "$R/$s/acceptance.md" "$R/$s/tasks.md" "$R/$s/reviews"; nx_ho "$R/$s" 1-2-phan-tich
+        awk '/^## 7\./ { s = 0 } !s { print } /^### 6\.4/ { s = 1 }' "$R/$s/analysis.md" > "$R/$s/a.tmp" && cat "$R/$s/a.tmp" > "$R/$s/analysis.md"; rm -f "$R/$s/a.tmp"
+    done
+    nx_status "$R/next-cp1-legacy" 'Checkpoint 1 đã duyệt (bảng gộp: user 2026-12-01; câu hỏi mở 1–5: user 2026-12-02).'
+    nx_mk "$r" next-05; rm -rf "$R/next-05/acceptance.md" "$R/next-05/tasks.md" "$R/next-05/reviews"; nx_ho "$R/next-05" 1-2-phan-tich 3-cau-truc-base   # TS-58
+    nx_mk "$r" next-06; rm -rf "$R/next-06/tasks.md" "$R/next-06/reviews"; nx_ho "$R/next-06" 1-2-phan-tich 3-cau-truc-base 4-acceptance        # TS-59
+    nx_mk "$r" next-cp1-inferred-a; rm -rf "$R/next-cp1-inferred-a/tasks.md" "$R/next-cp1-inferred-a/reviews"; nx_status "$R/next-cp1-inferred-a" Draft       # TS-154 (a)
+    nx_mk "$r" next-cp1-inferred-b; rm -rf "$R/next-cp1-inferred-b/acceptance.md" "$R/next-cp1-inferred-b/reviews"; nx_status "$R/next-cp1-inferred-b" Draft  # TS-154 (b)
+    nx_mk "$r" next-07a; rm -rf "$R/next-07a/reviews"; nx_level "$R/next-07a" "Trung bình"; nx_ho "$R/next-07a" 1-2-phan-tich 3-cau-truc-base 4-acceptance 5-break-task   # TS-60
+    nx_mk "$r" next-07b; nx_level "$R/next-07b" Cao; nx_ho "$R/next-07b" 5-break-task                                                           # TS-61
+    rm -f "$R/next-07b/reviews/solution-architect.md" "$R/next-07b/reviews/tech-lead.md" "$R/next-07b/reviews/qc-manager.md" "$R/next-07b/reviews/reviewer-plan.md"
+    nx_mk "$r" next-07c; rm -f "$R/next-07c/reviews/reviewer-plan.md"; nx_ho "$R/next-07c" 5-break-task                                        # TS-62
+    nx_sed "$R/next-07c" reviews/tech-lead.md -e 's/^- \*\*Kết luận:\*\* ĐẠT/- **Kết luận:** CHƯA ĐẠT/' -e '$a\
+| 3 | S2 | `tasks.md` T1 | thiếu task cập nhật splash_screen.ts | thêm task | Mở |'
+    nx_mk "$r" next-08; rm -f "$R/next-08/reviews/reviewer-plan.md"; nx_ho "$R/next-08" 5-break-task review-plan                              # TS-63
+    nx_mk "$r" next-09; nx_ho "$R/next-09" 5-break-task review-plan                                                                         # TS-64
+    nx_mk "$r" next-err-1; nx_sed "$R/next-err-1" analysis.md 's/^- \*\*Pipeline:\*\* Feature.*$/- **Pipeline:**/'                           # TS-74
+    # Hồ sơ đã freeze, mọi task done, changelog đã gộp (TS-70, TS-71, TS-72): next-14 làm gốc, chép sang next-13/15a/15b.
+    nx_mk "$r" next-14; nx_fresh "$R/next-14"; pw_add "$r" next-14
+    SH=sh run sh pipeline-check freeze "$R/next-14" > /dev/null
+    chmod u+w "$R/next-14/tasks.md"; add_results "$R/next-14"; write_changelog "$R/next-14" good; nx_ho "$R/next-14" final
+    for s in next-13 next-15a next-15b $NXTASKFX; do
+        cp -Rp "$R/next-14" "$R/$s"; chmod u+w "$R/$s/analysis.md" "$R/$s/tasks.md"
+        nx_sed "$R/$s" analysis.md "s/^- \*\*Tính năng:\*\* next-14$/- **Tính năng:** $s/"
+    done
+    # next-13 (TS-70 + quyết định 1): có handoff/final.md nhưng verify done còn lỗi khác (thiếu Kết quả acceptance) → verifier.
+    awk '/^## Kết quả acceptance/ { exit } { print }' "$R/next-13/tasks.md" > "$R/next-13/t.tmp" && cat "$R/next-13/t.tmp" > "$R/next-13/tasks.md"; rm -f "$R/next-13/t.tmp"
+    # Vòng task (T6 — BR-9 dòng 10–12, R17, R24, R30): hồ sơ đã freeze, tasks.md thay theo scenario.
+    nx_tmd "$R/next-10a" ar 'T1;todo;implementer;Không;—;src/a.ts' 'T2;todo;qc-engineer;Không;—;tests/b.ts'            # TS-65
+    nx_tmd "$R/next-10b" ar 'T1;doing;implementer;Không;—;src/a.ts' 'T2;todo;implementer;Không;—;src/b.ts'                     # TS-66
+    nx_tmd "$R/next-10c" - 'T1;todo;;;—;specs/x/y/z.spec' 'T2;todo;;;—;src/a.ts' 'T3;todo;;;—;docs/conventions.md'              # TS-83
+    nx_tmd "$R/next-10d" ar 'T1;todo;điều phối viên;Không;—;CHANGELOG.md' 'T2;todo;implementer;Không;—;src/a.ts'                # TS-162
+    nx_tmd "$R/next-11" ar 'T1;doing;implementer;Không;—;src/a.ts'; nx_ho "$R/next-11" T1                                        # TS-67
+    nx_tmd "$R/next-11r" ar 'T1;doing;implementer;Có;—;src/a.ts'; nx_ho "$R/next-11r" T1                                        # TS-151
+    nx_tmd "$R/next-11rn" r 'T1;doing;;Có;—;src/a.ts'; nx_ho "$R/next-11rn" T1   # S3 verify-T5: không cột Agent, Review code Có — bản trước T6 tới dòng review-T<n> với đầu vào sai
+    nx_tmd "$R/next-11b" ar 'T1;doing;implementer;Không;—;src/a.ts' 'T2;todo;implementer;Không;—;src/b.ts'; nx_ho "$R/next-11b" T1   # TS-68
+    nx_tmd "$R/next-11w" a 'T1;doing;implementer;;—;src/a.ts'; nx_ho "$R/next-11w" T1                                           # TS-152 (b)
+    nx_tmd "$R/next-12" ar 'T1;done;implementer;Không;—;src/a.ts'; mkdir -p "$R/next-12/changelog"                              # TS-69
+    printf '| Ngày | Task | Thao tác | Đường dẫn | Thay đổi | Vì sao | Commit |\n|---|---|---|---|---|---|---|\n| 2026-12-02 | T1 | sửa | `src/a.ts` | x | R1 | |\n' > "$R/next-12/changelog/T1.md"
+    for s in next-15a next-15b; do sed 's/kế hoạch/hoàn thành/' "$R/$s/reviews/reviewer-plan.md" > "$R/$s/reviews/reviewer-done.md"; done
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| release | điều phối viên xong | 2026-12-02 | CHANGELOG 0.0.5 |\n' > "$R/next-15b/checkpoints.md"
+    hf_build "$r"   # trước vòng pw_add dưới: nx_mk ghi lại docs/work-plan.md
+    for s in $NXFIXTURES; do [ "$s" = next-01 ] || [ "$s" = next-14 ] || pw_add "$r" "$s"; nx_fresh "$R/$s"; done
+    for s in next-15a next-15b; do touch "$R/$s/reviews/reviewer-done.md"; done
+}
+hf_build() {  # $1 = root — fixture của T7 (handoff, tạo bù, reviews/ lạ); ngoài NXFIXTURES nên next_all không đổi
+    r=$1; R="$r/docs/features"
+    # TS-76: hồ sơ cũ (như next-04) không có handoff/ → bước 3 kèm tạo bù handoff/1-2-phan-tich.md.
+    nx_mk "$r" next-old; rm -rf "$R/next-old/acceptance.md" "$R/next-old/tasks.md" "$R/next-old/reviews"
+    awk '/^## 7\./ { s = 0 } !s { print } /^### 6\.4/ { s = 1 }' "$R/next-old/analysis.md" > "$R/next-old/a.tmp" && cat "$R/next-old/a.tmp" > "$R/next-old/analysis.md"; rm -f "$R/next-old/a.tmp"
+    # TS-80: next-07a + reviews/technical-consultant-options.md.
+    cp -Rp "$R/next-07a" "$R/next-rx"; nx_sed "$R/next-rx" analysis.md 's/^- \*\*Tính năng:\*\* next-07a$/- **Tính năng:** next-rx/'
+    mkdir -p "$R/next-rx/reviews"; echo "# phương án" > "$R/next-rx/reviews/technical-consultant-options.md"
+    # Hồ sơ đã freeze (bản sao next-14): next-hc cho handoff-checks; next-rerun-a cho TS-125 (a).
+    for s in next-hc next-rerun-a; do
+        cp -Rp "$R/next-14" "$R/$s"; chmod u+w "$R/$s/analysis.md" "$R/$s/tasks.md"
+        nx_sed "$R/$s" analysis.md "s/^- \*\*Tính năng:\*\* next-14$/- **Tính năng:** $s/"
+    done
+    nx_tmd "$R/next-rerun-a" ar 'T1;todo;implementer;Không;—;src/a.ts'; nx_ho "$R/next-rerun-a" T1 verify-T1   # giao lại T1 sau verify FAIL
+    # TS-125 (b): trước checkpoint 2, đủ file lăng kính nhưng tech-lead + reviewer-plan cũ hơn analysis.md, đã có handoff/review-plan.md.
+    nx_mk "$r" next-rerun-b; nx_ho "$R/next-rerun-b" 1-2-phan-tich 3-cau-truc-base 4-acceptance 5-break-task review-plan
+    touch -t 202001010000 "$R/next-rerun-b/reviews/tech-lead.md" "$R/next-rerun-b/reviews/reviewer-plan.md"
+    for s in next-14 next-old next-rx next-hc next-rerun-a next-rerun-b; do pw_add "$r" "$s"; done   # nx_mk ở trên ghi lại work-plan
+}
+setup_next() { for impl in $IMPLS; do nx_build "$T/$impl"; done; }
+nx_dirs() { for s in $NXFIXTURES; do printf '%s\n' "$1/docs/features/$s"; done; }   # $1 = root
+nx_blocks() {  # output nhiều hồ sơ → "<fixture> <thứ tự> | <dòng>" (giữ thứ tự sau khi norm sắp xếp); RESULT gắn "ALL"
+    awk '/^== / { n = $0; sub(/^.*[\/\\]/, "", n); i = 0; next } /^RESULT / { print "ALL | " $0; next } { printf "%s %02d | %s\n", n, ++i, $0 }'
+}
+section next setup_next
+s_next_all() {  # TS-54…TS-74 (trừ TS-75), TS-153, TS-154 + quyết định 1; TS-77 bước 2: một lần gọi mỗi bản cho mọi fixture
+    nxi=$1; nxr=$2; nx_dirs "$nxr" > "$T/nx.args"
+    set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$T/nx.args"
+    run "$nxi" pipeline-check next "$@" > "$T/nx.all" 2>&1; echo "exit=$?"
+    nx_blocks < "$T/nx.all"
+    # Số dòng NEXT mỗi hồ sơ (so đúng — ENV-6).
+    awk '/^== / { n = $0; sub(/^.*[\/\\]/, "", n); c[n] = 0; o[++k] = n; next } /NEXT / { c[n]++ } END { for (i = 1; i <= k; i++) print "COUNT " o[i] " " c[o[i]] }' "$T/nx.all"
+}
+step next_all s_next_all
+expect next_all "exit=0"
+expect next_all "ALL | RESULT next: 37 việc · 29 hồ sơ"
+for c in next-01:1 next-02:1 next-03:1 next-04:1 next-cp1-legacy:1 next-05:1 next-06:1 next-cp1-inferred-a:1 next-cp1-inferred-b:1 \
+    next-07a:1 next-07b:3 next-07c:1 next-08:1 next-09:1 next-err-1:1 next-10a:2 next-10b:1 next-10c:3 next-10d:2 next-11:1 next-11r:2 next-11rn:2 next-11b:2 next-11w:1 next-12:1 \
+    next-13:1 next-14:1 next-15a:1 next-15b:0; do
+    expect next_all "COUNT ${c%%:*} ${c#*:}
+"
+done
+expect next_all "next-01 01 | NEXT analyst · 1-2-phan-tich (chưa có analysis.md, chưa biết Pipeline) · đầu vào: yêu cầu của user (brief của điều phối viên) · output: analysis.md, handoff/1-2-phan-tich.md · xong khi: verify:analysis"
+expect next_all "next-02 01 | NEXT user · trả lời câu hỏi mục 12 (1 câu chưa có Trả lời)"
+expect next_all "next-03 01 | NEXT điều phối viên · trình checkpoint 1 (user duyệt phân tích)"
+expect next_all "next-04 01 | NEXT analyst · 3-cau-truc-base · đầu vào: handoff/1-2-phan-tich.md · output: analysis.md mục 6.4, 7 (+ ADR khi Cần điều chỉnh), handoff/3-cau-truc-base.md · xong khi: verify:impact"
+expect next_all "next-cp1-legacy 01 | NEXT analyst · 3-cau-truc-base · đầu vào: handoff/1-2-phan-tich.md"
+expect_not next_all "next-cp1-legacy 01 | NEXT điều phối viên · trình checkpoint 1"
+expect next_all "next-05 01 | NEXT qc-engineer · 4-acceptance · đầu vào: handoff/3-cau-truc-base.md · output: acceptance.md (+ spec Gauge khi có), handoff/4-acceptance.md · xong khi: verify:acceptance"
+expect next_all "next-06 01 | NEXT analyst · 5-break-task · đầu vào: handoff/4-acceptance.md · output: tasks.md, analysis.md mục 7 cột Xử lý, handoff/5-break-task.md · xong khi: verify:tasks"
+expect next_all "next-cp1-inferred-a 01 | NEXT analyst · 5-break-task"
+expect next_all "next-cp1-inferred-b 01 | NEXT qc-engineer · 4-acceptance"
+expect_not next_all "trình checkpoint 1 (user duyệt phân tích) · đầu vào: handoff"
+expect next_all "next-07a 01 | NEXT reviewer · review-plan (lăng kính solution-architect, tech-lead, qc-manager + cổng kế hoạch) · đầu vào: handoff/5-break-task.md · output: reviews/solution-architect.md, reviews/tech-lead.md, reviews/qc-manager.md, reviews/reviewer-plan.md, handoff/review-plan.md · xong khi: verify:plan"
+expect next_all "next-07b 01 | ∥ NEXT reviewer · review-plan (lăng kính solution-architect) · đầu vào: handoff/5-break-task.md · output: reviews/solution-architect.md · xong khi: reviews/solution-architect.md ĐẠT"
+expect next_all "next-07b 02 | ∥ NEXT reviewer · review-plan (lăng kính tech-lead) · đầu vào: handoff/5-break-task.md · output: reviews/tech-lead.md · xong khi:"
+expect next_all "next-07b 03 | ∥ NEXT reviewer · review-plan (lăng kính qc-manager) · đầu vào: handoff/5-break-task.md · output: reviews/qc-manager.md · xong khi:"
+expect_not next_all "next-07b 01 | ∥ NEXT reviewer · review-plan (lăng kính solution-architect) · đầu vào: handoff/5-break-task.md · output: reviews/solution-architect.md, handoff/review-plan.md"   # quyết định điều phối viên: dòng ∥ không ghi handoff
+expect next_all "next-07c 01 | NEXT analyst · sửa phát hiện #3 (S2) của reviews/tech-lead.md · đầu vào: reviews/tech-lead.md · output: tasks.md"
+expect_not next_all "next-07c 01 | NEXT reviewer"
+expect next_all "next-08 01 | NEXT reviewer · review-plan (cổng kế hoạch) · đầu vào: handoff/5-break-task.md · output: reviews/reviewer-plan.md, handoff/review-plan.md · xong khi: verify:plan"
+expect next_all "next-09 01 | NEXT điều phối viên · checkpoint 2 → freeze (user duyệt acceptance + task list)"
+expect next_all "next-err-1 01 | NEXT analyst · sửa analysis.md mục 2: Pipeline trống"
+expect next_all "next-13 01 | NEXT verifier · final · đầu vào: "
+expect next_all "output: tasks.md mục Kết quả acceptance, handoff/final.md · xong khi: verify:done-pre-review"
+expect next_all "next-14 01 | NEXT reviewer · review-done · đầu vào: handoff/final.md · output: reviews/reviewer-done.md · xong khi: verify:done"
+expect next_all "next-15a 01 | NEXT điều phối viên · release (CHANGELOG, cleanup, lesson)"
+expect_not next_all "next-15b 01 |"
+# Vòng task (T6). TS-65: hai task cùng đợt → mỗi task một dòng ∥ đúng agent của cột Agent.
+expect next_all "next-10a 01 | ∥ NEXT implementer · task T1 · đầu vào: tasks.md mục T1 · output: bảng Output của task, changelog/T1.md, handoff/T1.md · xong khi: Done khi của T1 đạt, có handoff/T1.md"
+expect next_all "next-10a 02 | ∥ NEXT qc-engineer · task T2 · đầu vào: tasks.md mục T2 · output: bảng Output của task, changelog/T2.md, handoff/T2.md · xong khi: Done khi của T2 đạt, có handoff/T2.md"
+expect_not next_all "next-10a 03 |"
+# TS-66: T1 doing chưa bàn giao → không dòng nào cho T1.
+expect next_all "next-10b 01 | NEXT implementer · task T2 · đầu vào: tasks.md mục T2"
+expect_not next_all "next-10b 02 |"
+# TS-83: không cột Agent → suy theo vùng Output (spec → qc-engineer, code → implementer, locked → điều phối viên) + WARN.
+expect next_all "next-10c 01 | WARN tasks.md không có cột Agent — suy agent theo vùng Output"
+expect next_all "next-10c 02 | ∥ NEXT qc-engineer · task T1 · đầu vào: tasks.md mục T1"
+expect next_all "next-10c 03 | ∥ NEXT implementer · task T2 · đầu vào: tasks.md mục T2"
+expect next_all "next-10c 04 | ∥ NEXT điều phối viên · task T3 · đầu vào: tasks.md mục T3 · output: bảng Output của task, changelog/T3.md · xong khi: Done khi của T3 đạt"
+# TS-162: cột Agent = điều phối viên → không giao agent.
+expect next_all "next-10d 01 | ∥ NEXT điều phối viên · task T1 · đầu vào: tasks.md mục T1"
+expect next_all "next-10d 02 | ∥ NEXT implementer · task T2 · đầu vào: tasks.md mục T2"
+expect_not next_all "next-10d 01 | ∥ NEXT implementer"
+# TS-67: Review code Không, đã bàn giao → chỉ verifier, không WARN cột Review code.
+expect next_all "next-11 01 | NEXT verifier · kiểm task T1 · đầu vào: handoff/T1.md · output: handoff/verify-T1.md · xong khi: có handoff/verify-T1.md, điều phối viên đặt T1 done"
+expect_not next_all "next-11 02 |"
+# TS-151 (+ S3 của verify-T5: dòng review-T<n> trước đây ghi đầu vào reviews/<lăng kính>.md và handoff/review-T<n>.md chưa thế <n>).
+expect next_all "next-11r 01 | ∥ NEXT verifier · kiểm task T1 · đầu vào: handoff/T1.md · output: handoff/verify-T1.md"
+expect next_all "next-11r 02 | ∥ NEXT reviewer · lăng kính tech-lead · review code T1 · đầu vào: handoff/T1.md · output: reviews/tech-lead.md mục Review code T1, handoff/review-T1.md · xong khi: có handoff/review-T1.md, điều phối viên đặt T1 done"
+expect_not next_all "đầu vào: reviews/<lăng kính>.md, reviews/reviewer-plan.md · output: reviews/tech-lead.md"
+expect_not next_all "handoff/review-T<n>.md"
+expect next_all "next-11rn 01 | ∥ NEXT verifier · kiểm task T1 · đầu vào: handoff/T1.md · output: handoff/verify-T1.md"
+expect next_all "next-11rn 02 | ∥ NEXT reviewer · lăng kính tech-lead · review code T1 · đầu vào: handoff/T1.md · output: reviews/tech-lead.md mục Review code T1, handoff/review-T1.md"
+# S3 của verify-T6 (P2, điều phối viên 2026-12-03): review code từng task ghi thêm mục vào reviews/tech-lead.md, không ghi đè review kế hoạch.
+expect next_all "next-11r 02 | ∥ NEXT reviewer · lăng kính tech-lead · review code T1 · đầu vào: handoff/T1.md · output: reviews/tech-lead.md mục Review code T1"
+expect_not next_all "output: reviews/tech-lead.md, handoff/review-T1.md"
+# TS-68: kiểm task cũ ∥ task mới.
+expect next_all "next-11b 01 | ∥ NEXT verifier · kiểm task T1 · đầu vào: handoff/T1.md"
+expect next_all "next-11b 02 | ∥ NEXT implementer · task T2 · đầu vào: tasks.md mục T2"
+# TS-152 (b): thiếu cột Review code → WARN, chỉ verifier.
+expect next_all "next-11w 01 | WARN tasks.md không có cột Review code — điều phối viên tự quyết review code"
+expect next_all "next-11w 02 | NEXT verifier · kiểm task T1 · đầu vào: handoff/T1.md"
+expect_not next_all "next-11w 03 |"
+# TS-69: mọi task done, còn changelog/T1.md → điều phối viên gộp.
+expect next_all "next-12 01 | NEXT điều phối viên · merge-changelog (1 file changelog/<task>.md)"
+
+s_next_single() {  # TS-54 một hồ sơ (không có ==), TS-75 hồ sơ không tồn tại, TS-168 nhiều hồ sơ = ghép các lần gọi riêng
+    nxi=$1; nxr="$2/docs/features"
+    run "$nxi" pipeline-check next "$nxr/next-01" > "$T/nx.m" 2>&1; echo "một | exit=$?"; sed 's/^/một | /' "$T/nx.m"
+    run "$nxi" pipeline-check next "$nxr/khong-co" > "$T/nx.m" 2>&1; echo "thiếu | exit=$?"; sed 's/^/thiếu | /' "$T/nx.m"
+    run "$nxi" pipeline-check next "$nxr/next-01" "$nxr/khong-co" "$nxr/next-02" > "$T/nx.m" 2>&1; echo "lỗi giữa | exit=$?"
+    sed 's/^/lỗi giữa | /' "$T/nx.m"
+    : > "$T/nx.ref"
+    for s in next-01 next-07b next-02; do
+        echo "== $nxr/$s" >> "$T/nx.ref"; run "$nxi" pipeline-check next "$nxr/$s" | grep -v '^RESULT next:' >> "$T/nx.ref"
+    done
+    run "$nxi" pipeline-check next "$nxr/next-01" "$nxr/next-07b" "$nxr/next-02" > "$T/nx.m" 2>&1; echo "exit gộp=$?"
+    grep -v '^RESULT next:' "$T/nx.m" | tr -d '\r' | sed "s|^== .*[/\\]|== |" > "$T/nx.m2"; tr -d '\r' < "$T/nx.ref" | sed "s|^== .*[/\\]|== |" > "$T/nx.ref2"
+    if cmp -s "$T/nx.m2" "$T/nx.ref2"; then echo "khối = lần gọi riêng: có"; else echo "khối = lần gọi riêng: không"; diff "$T/nx.ref2" "$T/nx.m2"; fi
+    grep '^RESULT next:' "$T/nx.m" | sed 's/^/gộp | /'
+}
+step next_single s_next_single
+expect next_single "một | NEXT analyst · 1-2-phan-tich (chưa có analysis.md, chưa biết Pipeline)"
+expect next_single "một | RESULT next: 1 việc
+"
+expect next_single "một | exit=0"
+expect_not next_single "một | =="
+expect next_single "thiếu | RESULT next: FAIL hồ sơ không tồn tại"
+expect next_single "thiếu | exit=1"
+expect next_single "lỗi giữa | == <ROOT>/docs/features/khong-co"
+expect next_single "lỗi giữa | FAIL hồ sơ không tồn tại"
+expect next_single "lỗi giữa | RESULT next: FAIL 1/3 hồ sơ lỗi · 2 việc"
+expect next_single "lỗi giữa | exit=1"
+expect next_single "khối = lần gọi riêng: có"
+expect next_single "gộp | RESULT next: 5 việc · 3 hồ sơ"
+expect next_single "exit gộp=0"
+
+s_next_readonly() {  # TS-78: next không ghi file nào trong cây fixture, không chạy lint (lint.mark = touch .../linted)
+    nxr=$2; nx_dirs "$nxr" > "$T/nx.args"
+    find "$nxr/docs" "$nxr/src" -type f -exec cksum {} + | sort > "$T/nx.before"
+    set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$T/nx.args"
+    run "$1" pipeline-check next "$@" > /dev/null 2>&1
+    find "$nxr/docs" "$nxr/src" -type f -exec cksum {} + | sort > "$T/nx.after"
+    if cmp -s "$T/nx.before" "$T/nx.after"; then echo "cây fixture không đổi: có"; else echo "cây fixture không đổi: không"; diff "$T/nx.before" "$T/nx.after"; fi
+    [ -e "$nxr/linted" ] && echo "lint đã chạy: có" || echo "lint đã chạy: không"
+}
+step next_readonly s_next_readonly
+expect next_readonly "cây fixture không đổi: có"
+expect next_readonly "lint đã chạy: không"
+
+s_next_time() {  # TS-79: < 5 giây trên hồ sơ thật docs/features/agent-consolidation; số đo ghi ra $T/../next-time.<bản>
+    nxms() { nxs=$(date +%s%N 2>/dev/null); case $nxs in *N|"") nxs=$(( $(date +%s) * 1000000000 )) ;; esac; echo $(( nxs / 1000000 )); }
+    nxa=$(nxms); run "$1" pipeline-check next "$HERE/../../../docs/features/agent-consolidation" > "$T/nx.t" 2>&1; nxb=$(nxms)
+    grep -q '^RESULT next: [0-9]* việc' "$T/nx.t" && echo "hồ sơ thật có RESULT next: có" || echo "hồ sơ thật có RESULT next: không"
+    echo "$1=$((nxb - nxa))ms" > "$T/../next-time.$1"
+    [ $((nxb - nxa)) -lt 5000 ] && echo "dưới 5 giây: có" || echo "dưới 5 giây: không ($((nxb - nxa)) ms)"
+}
+step next_time s_next_time
+expect next_time "dưới 5 giây: có"
+expect next_time "hồ sơ thật có RESULT next: có"
+[ -z "${CONF_WORKER:-}" ] && echo "  next-time: $(cat "$T"/next-time.* 2>/dev/null | tr '\n' ' ')"
+
+# ---------- T7: handoff (R19, R19b, BR-11, BR-12, BR-15), tạo bù, reviews/ lạ (R22, BR-13) ----------
+hf_run() {  # $1 = impl, $2 = nhãn, còn lại = tham số pipeline-check → "<nhãn> | <dòng>" + exit
+    hfi=$1; hfl=$2; shift 2
+    run "$hfi" pipeline-check "$@" > "$T/hf.o" 2>&1; echo "$hfl | exit=$?"; sed "s/^/$hfl | /" "$T/hf.o"
+}
+s_next_handoff() {  # TS-76 (tạo bù), TS-125 (chạy lại ghi đè cùng file)
+    R="$2/docs/features"
+    hf_run "$1" old next "$R/next-old"
+    hf_run "$1" old-verify verify "$R/next-old" --stage plan
+    hf_run "$1" rerun-a next "$R/next-rerun-a"
+    hf_run "$1" rerun-a-verify verify "$R/next-rerun-a" --stage plan
+    hf_run "$1" rerun-b next "$R/next-rerun-b"
+}
+step next_handoff s_next_handoff
+expect next_handoff "old | NEXT analyst · 3-cau-truc-base · đầu vào: analysis.md · output: analysis.md mục 6.4, 7 (+ ADR khi Cần điều chỉnh), handoff/3-cau-truc-base.md · xong khi: verify:impact · tạo bù: handoff/1-2-phan-tich.md
+"
+expect next_handoff "old | RESULT next: 1 việc"
+expect_not next_handoff "old | NEXT analyst · 1-2-phan-tich"
+expect_not next_handoff "old-verify | handoff"
+expect next_handoff "rerun-a | NEXT implementer · task T1 · đầu vào: tasks.md mục T1 · output: bảng Output của task, changelog/T1.md, handoff/T1.md · xong khi: Done khi của T1 đạt, có handoff/T1.md"
+expect_not next_handoff "rerun-a | NEXT implementer · task T1 · đầu vào: tasks.md mục T1 · output: bảng Output của task, changelog/T1.md, handoff/T1-"
+expect_not next_handoff "rerun-a-verify | handoff/T1.md"
+expect next_handoff "rerun-b | NEXT reviewer · review-plan (cổng kế hoạch) · đầu vào: handoff/5-break-task.md · output: reviews/reviewer-plan.md, handoff/review-plan.md · xong khi: verify:plan
+"
+s_reviews_unknown_next() {  # TS-80: next-07a có / không có reviews/technical-consultant-options.md
+    R="$2/docs/features"
+    run "$1" pipeline-check next "$R/next-07a" > "$T/rx.a" 2>&1; echo "không file | exit=$?"
+    run "$1" pipeline-check next "$R/next-rx" > "$T/rx.b" 2>&1; echo "có file | exit=$?"
+    sed 's/^/có file | /' "$T/rx.b" | grep 'WARN'
+    if [ "$(tr -d '\r' < "$T/rx.b" | grep -v '^WARN ')" = "$(tr -d '\r' < "$T/rx.a")" ]; then echo "NEXT + RESULT giống: có"; else echo "NEXT + RESULT giống: không"; diff "$T/rx.a" "$T/rx.b"; fi
+}
+step reviews-unknown-file s_reviews_unknown_next
+expect reviews-unknown-file "có file | WARN reviews/technical-consultant-options.md: file lạ"
+expect reviews-unknown-file "NEXT + RESULT giống: có"
+expect reviews-unknown-file "không file | exit=0"
+expect reviews-unknown-file "có file | exit=0"
+s_handoff_checks() {  # TS-87…TS-91, TS-126, TS-127, TS-155: mỗi biến thể một lượt verify --stage plan trên next-hc (đã freeze)
+    d="$2/docs/features/next-hc"; H="$d/handoff"
+    hc() {  # $1 = nhãn, $2 = stage → số lỗi handoff + các dòng lỗi handoff
+        run "$hci" pipeline-check verify "$d" --stage "$2" > "$T/hc.o" 2>&1
+        echo "$1 | số lỗi handoff: $(grep -c '^handoff/' "$T/hc.o")"; grep '^handoff/' "$T/hc.o" | sed "s/^/$1 | /"; rm -rf "$H"; mkdir -p "$H"
+    }
+    hci=$1; rm -rf "$H"; mkdir -p "$H"
+    hf_file "$H/4-acceptance.md" qc-engineer 4-acceptance "" 30; echo "v30 dòng: $(grep -c '' "$H/4-acceptance.md")"; hc v30 plan
+    hf_file "$H/4-acceptance.md" qc-engineer 4-acceptance "" 31; echo "v31 dòng: $(grep -c '' "$H/4-acceptance.md")"; cp "$H/4-acceptance.md" "$T/hc31"; hc v31 plan
+    cp "$T/hc31" "$H/4-acceptance.md"; hc v31-done done
+    hf_file "$H/4-acceptance.md" qc-engineer 4-acceptance; sed '/^## Câu hỏi mở$/d' "$H/4-acceptance.md" > "$T/hc.t"; cat "$T/hc.t" > "$H/4-acceptance.md"; hc vsec plan
+    hf_file "$H/4-acceptance.md" - 4-acceptance; hc vagent plan
+    hf_file "$H/4-acceptance.md" analyst 4-acceptance; hc vowner plan
+    hf_file "$H/1-2-phan-tich.md" analyst 1-2-phan-tich "Tạo bù: qc-engineer 2026-12-02"; hc tb-ok plan
+    hf_file "$H/1-2-phan-tich.md" analyst 1-2-phan-tich "Tạo bù: ai-do 2026-12-02"; hc tb-bad plan
+    hf_file "$H/1-2-phan-tich.md" analyst 1-2-phan-tich "Ghi hộ: điều phối viên 2026-12-02 (host chặn)"; hc gh-a plan
+    hf_file "$H/1-2-phan-tich.md" analyst 1-2-phan-tich "Ghi hộ: điều phối viên 2026-12-02"; hc gh-b plan
+    hf_file "$H/1-2-phan-tich.md" analyst 1-2-phan-tich "Ghi hộ: điều phối viên 02/12/2026 (host chặn)"; hc gh-c plan
+    hf_file "$H/1-2-phan-tich.md" analyst 1-2-phan-tich "Ghi hộ: analyst 2026-12-02 (host chặn)"; hc gh-d plan
+    hf_file "$H/1-2-phan-tich.md" "điều phối viên" 1-2-phan-tich "Ghi hộ: điều phối viên 2026-12-02 (host chặn)"; hc gh-e plan
+    # Template giữ nguyên comment (ghi chú Tạo bù:/Ghi hộ: trong <!-- -->) → không lỗi; task T1 theo cột Agent / 2 dòng T<n>; bước lạ.
+    sed -e 's/^Agent: <.*$/Agent: qc-engineer/' -e 's/^Bước: <.*$/Bước: 4-acceptance/' -e 's/^- <.*$/- x/' "$TEMPLATES/handoff.md" > "$H/4-acceptance.md"; hc tpl plan
+    hf_file "$H/T1.md" implementer T1; hf_file "$H/verify-T1.md" verifier verify-T1; hf_file "$H/review-T1.md" reviewer review-T1; hc task-ok plan
+    hf_file "$H/T1.md" reviewer T1; hc task-bad plan
+    hf_file "$H/ghi-chu.md" analyst ghi-chu; hc la plan
+}
+step handoff-checks s_handoff_checks
+expect handoff-checks "v30 dòng: 30"
+expect handoff-checks "v30 | số lỗi handoff: 0
+"
+expect handoff-checks "v31 dòng: 31"
+expect handoff-checks "v31 | handoff/4-acceptance.md: 31 dòng, vượt 30 dòng"
+expect handoff-checks "v31-done | handoff/4-acceptance.md: 31 dòng, vượt 30 dòng"
+expect handoff-checks "vsec | handoff/4-acceptance.md: thiếu mục '## Câu hỏi mở'"
+expect handoff-checks "vsec | số lỗi handoff: 1
+"
+expect handoff-checks "vagent | handoff/4-acceptance.md: thiếu dòng 'Agent:'"
+expect handoff-checks "vowner | handoff/4-acceptance.md: Agent 'analyst' không phải chủ bước (qc-engineer)"
+expect handoff-checks "vowner | số lỗi handoff: 1
+"
+expect handoff-checks "tb-ok | số lỗi handoff: 0
+"
+expect handoff-checks "tb-bad | handoff/1-2-phan-tich.md: Tạo bù 'ai-do 2026-12-02' không hợp lệ"
+expect handoff-checks "tb-bad | số lỗi handoff: 1
+"
+expect handoff-checks "gh-a | số lỗi handoff: 0
+"
+for v in gh-b gh-c gh-d; do
+    expect handoff-checks "$v | handoff/1-2-phan-tich.md: dòng Ghi hộ '"
+    expect handoff-checks "$v | số lỗi handoff: 1
+"
+done
+expect handoff-checks "gh-e | handoff/1-2-phan-tich.md: Agent 'điều phối viên' không phải chủ bước (analyst)"
+expect handoff-checks "gh-e | số lỗi handoff: 1
+"
+expect handoff-checks "tpl | số lỗi handoff: 0
+"
+expect handoff-checks "task-ok | số lỗi handoff: 0
+"
+expect handoff-checks "task-bad | handoff/T1.md: Agent 'reviewer' không phải chủ bước (implementer | qc-engineer)"
+expect handoff-checks "la | handoff/ghi-chu.md: không khớp bước nào của Pipeline Feature trong flow.conf"
+
+# verify --stage plan kiểm giá trị cột Agent (R24, TS-82) và Review code (R30, TS-152) khi bảng Tổng quan có cột; thiếu cột không lỗi.
+# Hồ sơ dựng trong project riêng ($2/tc) để không đụng work-plan của fixture next.
+tc_mk() {  # $1 = root, $2 = slug → hồ sơ login hợp lệ trong project $1/tc
+    mkdir -p "$1/tc/docs"; echo "# tc" > "$1/tc/docs/pipeline.conf"; rm -rf "$1/tc/docs/features/$2"; nx_mk "$1/tc" "$2"
+}
+tc_count() {  # $1 = nhãn, $2 = chuỗi lỗi cần đếm, $3 = output verify
+    echo "$1 | số lỗi $2: $(grep -c "$2" "$3")"; grep "$2" "$3" | sed "s/^[^ ]*: /$1 | /"
+}
+s_tasks_agent_column() {  # TS-82
+    tc_mk "$2" tcol-a; d="$2/tc/docs/features/tcol-a"
+    nx_tmd "$d" ar 'T1;todo;analyst;Không;—;src/a.ts' 'T2;todo;điều phối viên;Không;—;docs/conventions.md' 'T3;todo;qc-engineer;Không;—;specs/x/y/z.spec'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/tc.o" 2>&1; tc_count "lượt 1" "cột Agent" "$T/tc.o"
+    nx_sed "$d" tasks.md 's/^| T1 | Làm T1 | src\/a.ts | TS-01, TS-02 | — | analyst |/| T1 | Làm T1 | src\/a.ts | TS-01, TS-02 | — | implementer |/'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/tc.o" 2>&1; tc_count "lượt 2" "cột Agent" "$T/tc.o"
+}
+step tasks_agent_column s_tasks_agent_column
+expect tasks_agent_column "lượt 1 | số lỗi cột Agent: 1
+"
+expect tasks_agent_column "lượt 1 | T1 cột Agent 'analyst' không hợp lệ (implementer | qc-engineer | điều phối viên)"
+expect tasks_agent_column "lượt 2 | số lỗi cột Agent: 0
+"
+s_tasks_review_code_column() {  # TS-152 bước 1–3
+    tc_mk "$2" tcol-r; d="$2/tc/docs/features/tcol-r"
+    nx_tmd "$d" ar 'T1;todo;implementer;Có;—;src/a.ts' 'T2;todo;implementer;Không;—;src/b.ts' 'T3;todo;implementer;Có lẽ;—;src/c.ts'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/tc.o" 2>&1; tc_count "lượt 1" "cột Review code" "$T/tc.o"
+    nx_sed "$d" tasks.md 's/| implementer | Có lẽ |/| implementer | Không |/'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/tc.o" 2>&1; tc_count "lượt 2" "cột Review code" "$T/tc.o"
+    run "$1" pipeline-check verify "$2/docs/features/next-11w" --stage plan > "$T/tc.o" 2>&1; tc_count "thiếu cột" "cột Review code" "$T/tc.o"
+}
+step tasks_review_code_column s_tasks_review_code_column
+expect tasks_review_code_column "lượt 1 | số lỗi cột Review code: 1
+"
+expect tasks_review_code_column "lượt 1 | T3 cột Review code 'Có lẽ' không hợp lệ (Có | Không)"
+expect tasks_review_code_column "lượt 2 | số lỗi cột Review code: 0
+"
+expect tasks_review_code_column "thiếu cột | số lỗi cột Review code: 0
+"
+# Review code T6 #1 (S2, điều phối viên chọn A — R30): task done có Review code Có mà reviews/<lăng kính>.md (lăng kính theo
+# cột xong khi tasks:<lăng kính> của flow.conf) chưa có mục "Review code T<n>" → vẫn giao reviewer; có mục → vòng task xong.
+# Thiếu cột Review code ở task done → không WARN, không dòng reviewer (next-12/TS-69 giữ nguyên).
+s_next_review_done() {
+    R="$2/docs/features"
+    for s in next-12r next-12rd next-12rw; do
+        cp -Rp "$R/next-14" "$R/$s"; chmod -R u+w "$R/$s"
+        nx_sed "$R/$s" analysis.md "s/^- \*\*Tính năng:\*\* next-14$/- **Tính năng:** $s/"; pw_add "$2" "$s"
+    done
+    nx_tmd "$R/next-12r" ar 'T1;done;implementer;Có;—;src/a.ts' 'T2;done;implementer;Không;—;src/b.ts'; nx_ho "$R/next-12r" T1
+    printf '\n## Review code T10\n- x\n' >> "$R/next-12r/reviews/tech-lead.md"   # mục của T10 không được tính cho T1
+    nx_tmd "$R/next-12rd" ar 'T1;done;implementer;Có;—;src/a.ts'
+    printf '\n## Review code T1\n- x\n' >> "$R/next-12rd/reviews/tech-lead.md"
+    nx_tmd "$R/next-12rw" a 'T1;done;implementer;;—;src/a.ts'
+    for s in next-12r next-12rd next-12rw; do nx_fresh "$R/$s"; done
+    run "$1" pipeline-check next "$R/next-12r" "$R/next-12rd" "$R/next-12rw" > "$T/rd.o" 2>&1; echo "exit=$?"
+    nx_blocks < "$T/rd.o"
+}
+step next_review_done s_next_review_done
+expect next_review_done "next-12r 01 | NEXT reviewer · lăng kính tech-lead · review code T1 · đầu vào: handoff/T1.md · output: reviews/tech-lead.md mục Review code T1, handoff/review-T1.md · xong khi: có reviews/tech-lead.md mục Review code T1, handoff/review-T1.md"
+expect_not next_review_done "next-12r 02 |"
+expect_not next_review_done "review code T2"
+expect_not next_review_done "next-12rd 01 | NEXT reviewer"
+expect next_review_done "next-12rd 01 | NEXT verifier · final"
+expect_not next_review_done "next-12rw 01 | WARN"
+expect_not next_review_done "next-12rw 01 | NEXT reviewer"
+expect next_review_done "exit=0"
+# Review code T5 #1 (S3, CODE-06): đường dẫn hồ sơ/lý do in bằng printf — dash (/bin/sh của Ubuntu) diễn giải \ trong echo
+# ("\f" → form feed, "\n" → xuống dòng). Bản sh chạy bằng dash khi máy có (Git Bash có /usr/bin/dash).
+s_next_printf() {
+    if [ "$1" = sh ] && command -v dash > /dev/null 2>&1; then SH=dash run sh pipeline-check next 'khong\features\a' 'khong\new' > "$T/pf.o" 2>&1
+    else run "$1" pipeline-check next 'khong\features\a' 'khong\new' > "$T/pf.o" 2>&1; fi
+    echo "exit=$?"; awk '{ printf "%02d | %s\n", NR, $0 }' "$T/pf.o"   # norm sắp xếp dòng → gắn thứ tự
+}
+step next_printf s_next_printf
+expect next_printf "01 | == khong/features/a
+"
+expect next_printf "02 | FAIL hồ sơ không tồn tại
+"
+expect next_printf "03 | == khong/new
+"
+expect next_printf "05 | RESULT next: FAIL 2/2 hồ sơ lỗi · 0 việc
+"
+expect next_printf "exit=1"
+# Review code T7 #1 (S4): tên trong reviews/ có dấu cách trùng hai lăng kính liền nhau vẫn là file lạ (sh = ps1).
+s_reviews_unknown_space() {
+    R="$2/docs/features"; cp -Rp "$R/next-07a" "$R/next-rsp"; chmod -R u+w "$R/next-rsp"
+    nx_sed "$R/next-rsp" analysis.md 's/^- \*\*Tính năng:\*\* next-07a$/- **Tính năng:** next-rsp/'; pw_add "$2" next-rsp
+    mkdir -p "$R/next-rsp/reviews"; echo "# x" > "$R/next-rsp/reviews/qc-manager tech-lead.md"
+    run "$1" pipeline-check next "$R/next-rsp" > "$T/rsp.o" 2>&1; echo "exit=$?"; grep '^WARN' "$T/rsp.o"
+}
+step reviews-unknown-space s_reviews_unknown_space
+expect reviews-unknown-space "WARN reviews/qc-manager tech-lead.md: file lạ"
+expect reviews-unknown-space "exit=0"
+
+# ---------- checkpoints.md, field lựa chọn, cổng nhóm A (T30, T31, T28 — TS-157…TS-160, TS-166) ----------
+SKILL_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cp_tpl="$SKILL_ROOT/templates/checkpoints.md"
+cp_flow_dany() {  # $1 = hồ sơ — flow.conf fixture cho checkpoint:dan-y + cổng điều phối viên
+    cat > "$1/flow.conf" <<'EOF'
+pipeline.Tài liệu = pipelines/doc.md
+Tài liệu | 1 | a | analyst | - | - | - | handoff/a.md | - | - | file:handoff/a.md
+Tài liệu | 2 | b | implementer | - | checkpoint:dan-y | - | out.md | - | - | file:out.md
+EOF
+}
+cp_flow_field() { # $1 = hồ sơ, $2 = tên field (vd Kiểm bằng)
+    cat > "$1/flow.conf" <<EOF
+pipeline.Sửa lỗi = pipelines/bug.md
+Sửa lỗi | 1 | x | implementer | - | field:$2 | - | out.md | - | - | file:out.md
+EOF
+}
+cp_flow_chaythat() {  # $1 = hồ sơ — Migration: chỉ cổng chay-that trước review-done (TS-166)
+    cat > "$1/flow.conf" <<'EOF'
+pipeline.Migration = pipelines/migration.md
+Migration | 8 | review-done | reviewer | - | chay-that | - | reviews/reviewer-done.md | - | - | verify:done
+EOF
+}
+cp_mk_doc() {  # $1 = root, $2 = slug — hồ sơ Tài liệu nhẹ cho test checkpoint (cùng cây fixture next)
+    mkdir -p "$1/docs"; [ -f "$1/docs/pipeline.conf" ] || printf '# cp\n' > "$1/docs/pipeline.conf"
+    [ -f "$1/docs/work-plan.md" ] || write_workplan "$1"
+    d="$1/docs/features/$2"; mkdir -p "$d"; write_valid "$d"; pw_add "$1" "$2"
+    nx_sed "$d" analysis.md -e 's/^- \*\*Pipeline:\*\* Feature.*/- **Pipeline:** Tài liệu/' -e "s/^- \*\*Tính năng:\*\* login$/- **Tính năng:** $2/"
+}
+cp_count_cp() { echo "$1 | lỗi checkpoints.md: $(grep -c 'checkpoints.md' "$2" || true)"; grep 'checkpoints.md' "$2" | sed -E "s/^checkpoints\.md(:[0-9]+)?: /$1 | /" || true; }
+cp_count_field() { echo "$1 | lỗi field: $(grep -c "field '" "$2" || true)"; grep "field '" "$2" | sed -E "s/^analysis\.md(:[0-9]+)?: /$1 | /" || true; }
+
+s_checkpoints_file() {  # TS-158
+    grep -q '| Checkpoint | Kết quả | Ngày | Ghi chú |' "$cp_tpl" && grep -q 'điều phối viên xong' "$cp_tpl" && echo 'tpl | templates/checkpoints.md: OK'
+    d="$2/docs/features/cp-file"; cp_mk_doc "$2" cp-file; cp_flow_dany "$d"
+    cat > "$d/flow.conf" <<'EOF'
+pipeline.Tài liệu = pipelines/doc.md
+Tài liệu | 1 | z | analyst | - | checkpoint:dan-y,chay-that,release,build | - | - | - | - | verify:plan
+EOF
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp nofile "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | user duyệt | 2026-12-02 | ok |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp good "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày |\n|---|---|---|\n| dan-y | user duyệt | 2026-12-02 |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp miss-col "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | đồng ý | 2026-12-02 | x |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp bad-res "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | user duyệt | 02/12/2026 | x |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp bad-date "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| khong-co | user duyệt | 2026-12-02 | x |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp bad-name "$T/cpf.o"
+    run "$1" pipeline-check verify "$d" --stage done > "$T/cpf.o" 2>&1; cp_count_cp bad-name-done "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| chay-that | điều phối viên xong | 2026-12-02 | staging |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp gate-ct "$T/cpf.o"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| release | điều phối viên xong | 2026-12-02 | |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/cpf.o" 2>&1; cp_count_cp gate-rel "$T/cpf.o"
+}
+step checkpoints-file s_checkpoints_file
+expect checkpoints-file "tpl | templates/checkpoints.md: OK"
+expect checkpoints-file "nofile | lỗi checkpoints.md: 0"
+expect checkpoints-file "good | lỗi checkpoints.md: 0"
+expect checkpoints-file "miss-col | lỗi checkpoints.md: 1"
+expect checkpoints-file "miss-col | bảng thiếu cột"
+expect checkpoints-file "bad-res | lỗi checkpoints.md: 1"
+expect checkpoints-file "bad-res | Kết quả"
+expect checkpoints-file "bad-date | lỗi checkpoints.md: 1"
+expect checkpoints-file "bad-date | Ngày"
+expect checkpoints-file "bad-name | lỗi checkpoints.md: 1"
+expect checkpoints-file "bad-name | Checkpoint"
+expect checkpoints-file "bad-name-done | lỗi checkpoints.md: 1"
+expect checkpoints-file "gate-ct | lỗi checkpoints.md: 0"
+expect checkpoints-file "gate-rel | lỗi checkpoints.md: 0"
+
+s_next_checkpoint() {  # TS-157
+    R="$2/docs/features"; cp_mk_doc "$2" next-checkpoint; d="$R/next-checkpoint"; cp_flow_dany "$d"
+    mkdir -p "$d/handoff"; echo '# a' > "$d/handoff/a.md"
+    run "$1" pipeline-check next "$d" > "$T/ncp.o" 2>&1; echo "a | $(grep -c 'trình checkpoint dan-y' "$T/ncp.o" || true)"
+    grep 'trình checkpoint dan-y' "$T/ncp.o" | sed 's/^/a | /'
+    grep 'implementer · b' "$T/ncp.o" | sed 's/^/a-impl | /' || true
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | user duyệt | 2026-12-02 | ok |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check next "$d" > "$T/ncp.o" 2>&1; grep 'implementer · b' "$T/ncp.o" | sed 's/^/b | /'
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | user duyệt | 2026-12-03 | ok |\n| dan-y | user không duyệt | 2026-12-02 | no |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check next "$d" > "$T/ncp.o" 2>&1; echo "c | $(grep -c 'trình checkpoint dan-y' "$T/ncp.o" || true)"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | user không duyệt | 2026-12-03 | no |\n| dan-y | user duyệt | 2026-12-01 | ok |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check next "$d" > "$T/ncp.o" 2>&1; grep 'implementer · b' "$T/ncp.o" | sed 's/^/d | /'
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dan-y | user duyệt | 2026-12-02 | ok |\n| ket-luan | user không duyệt | 2026-12-03 | other |\n' > "$d/checkpoints.md"
+    run "$1" pipeline-check next "$d" > "$T/ncp.o" 2>&1; grep 'implementer · b' "$T/ncp.o" | sed 's/^/e | /'
+}
+step next-checkpoint s_next_checkpoint
+expect next-checkpoint "a | 1"
+expect next-checkpoint "a | NEXT điều phối viên · trình checkpoint dan-y"
+expect_not next-checkpoint "a-impl | NEXT implementer"
+expect next-checkpoint "b | NEXT implementer · b"
+expect next-checkpoint "c | 1"
+expect next-checkpoint "d | NEXT implementer · b"
+expect next-checkpoint "e | NEXT implementer · b"
+
+s_scope_choice_fields() {  # TS-160
+    cp_mk_doc "$2" scf; d="$2/docs/features/scf"
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field none "$T/scf.o"
+    nx_sed "$d" analysis.md '/^## 3\./i\
+- **Kiểm bằng:** Gauge\
+- **Thư mục spike:** docs/spikes/20261202-cache/\
+- **File đích:** docs/guides/x.md\
+- **Lăng kính:** tech-lead, qc-manager\
+- **Khám phá:** cùng bước 3\
+- **Nguồn scenario:** test-scenarios\
+'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field ok "$T/scf.o"
+    nx_sed "$d" analysis.md 's/^- \*\*Kiểm bằng:\*\* Gauge$/- **Kiểm bằng:** e2e/'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field bad-kb "$T/scf.o"
+    write_valid "$d"
+    nx_sed "$d" analysis.md '/^## 3\./i\
+- **Kiểm bằng:** Gauge\
+- **Thư mục spike:** docs/spikes/20261202-cache/\
+- **Lăng kính:** tech-lead, planner\
+'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field bad-lk "$T/scf.o"
+    write_valid "$d"; nx_sed "$d" analysis.md '/^## 3\./i\
+- **Khám phá:** sau\
+'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field bad-kp "$T/scf.o"
+    write_valid "$d"; nx_sed "$d" analysis.md '/^## 3\./i\
+- **Thư mục spike:** docs/spike/cache/\
+'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field bad-sp "$T/scf.o"
+    write_valid "$d"; nx_sed "$d" analysis.md '/^## 3\./i\
+- **Nguồn scenario:** spec\
+'
+    run "$1" pipeline-check verify "$d" --stage plan > "$T/scf.o" 2>&1; cp_count_field bad-ns "$T/scf.o"
+}
+step scope-choice-fields s_scope_choice_fields
+expect scope-choice-fields "none | lỗi field: 0"
+expect scope-choice-fields "ok | lỗi field: 0"
+expect scope-choice-fields "bad-kb | lỗi field: 1"
+expect scope-choice-fields "bad-kb | field 'Kiểm bằng'"
+expect scope-choice-fields "bad-lk | lỗi field: 1"
+expect scope-choice-fields "bad-kp | lỗi field: 1"
+expect scope-choice-fields "bad-sp | lỗi field: 1"
+expect scope-choice-fields "bad-ns | lỗi field: 1"
+
+s_next_field_missing() {  # TS-159
+    R="$2/docs/features"; cp_mk_doc "$2" next-field-missing; d="$R/next-field-missing"
+    nx_sed "$d" analysis.md -e 's/^- \*\*Pipeline:\*\* Tài liệu.*/- **Pipeline:** Sửa lỗi/' -e 's/^- \*\*Tính năng:\*\* next-field-missing$/- **Tính năng:** bug-nfm/'
+    cp_flow_field "$d" 'Kiểm bằng'
+    run "$1" pipeline-check next "$d" > "$T/nfm.o" 2>&1; grep 'field Kiểm bằng' "$T/nfm.o" | sed 's/^/kb-miss | /'
+    nx_sed "$d" analysis.md '/^## 3\./i\
+- **Kiểm bằng:** unit test\
+'
+    run "$1" pipeline-check next "$d" > "$T/nfm.o" 2>&1; grep 'implementer · x' "$T/nfm.o" | sed 's/^/kb-ok | /'
+    nfm_one() {  # $1 = impl, $2 = root, $3 = slug, $4 = field, $5 = value, $6 = tag
+        cp_mk_doc "$2" "$3"; sd="$2/docs/features/$3"
+        nx_sed "$sd" analysis.md -e 's/^- \*\*Pipeline:\*\* Tài liệu.*/- **Pipeline:** Sửa lỗi/' -e "s/^- \*\*Tính năng:\*\* $3$/- **Tính năng:** bug-$3/"
+        cp_flow_field "$sd" "$4"
+        run "$1" pipeline-check next "$sd" > "$T/nfm.o" 2>&1; grep "field $4" "$T/nfm.o" | sed "s/^/$6-miss | /"
+        nx_sed "$sd" analysis.md "/^## 3\\./i\\
+- **${4}:** ${5}\\
+"
+        run "$1" pipeline-check next "$sd" > "$T/nfm.o" 2>&1; grep 'implementer · x' "$T/nfm.o" | sed "s/^/$6-ok | /"
+    }
+    nfm_one "$1" "$2" nfm-spike 'Thư mục spike' 'docs/spikes/20261201-x/' spike
+    nfm_one "$1" "$2" nfm-file 'File đích' 'docs/x.md' file
+    nfm_one "$1" "$2" nfm-lens 'Lăng kính' 'tech-lead' lens
+    nfm_one "$1" "$2" nfm-kham 'Khám phá' 'cùng phân tích' kham
+    nfm_one "$1" "$2" nfm-nguon 'Nguồn scenario' 'acceptance' nguon
+}
+step next-field-missing s_next_field_missing
+expect next-field-missing "kb-miss | NEXT analyst · phân tích chọn và ghi field Kiểm bằng"
+expect next-field-missing "kb-ok | NEXT implementer · x"
+expect next-field-missing "spike-miss | NEXT analyst · phân tích chọn và ghi field Thư mục spike"
+expect next-field-missing "file-miss | NEXT analyst · phân tích chọn và ghi field File đích"
+expect next-field-missing "lens-miss | NEXT analyst · phân tích chọn và ghi field Lăng kính"
+expect next-field-missing "kham-miss | NEXT analyst · phân tích chọn và ghi field Khám phá"
+expect next-field-missing "nguon-miss | NEXT analyst · phân tích chọn và ghi field Nguồn scenario"
+expect next-field-missing "spike-ok | NEXT implementer · x"
+expect next-field-missing "nguon-ok | NEXT implementer · x"
+
+s_next_gate_fixtures() {  # TS-166 + cổng T28 — gom một lần gọi
+    R="$2/docs/features"
+    cp -Rp "$R/next-14" "$R/next-chay-that"; chmod -R u+w "$R/next-chay-that"; d="$R/next-chay-that"
+    nx_sed "$d" analysis.md -e 's/^- \*\*Pipeline:\*\* Feature.*/- **Pipeline:** Migration/' -e 's/^- \*\*Tính năng:\*\* next-14$/- **Tính năng:** mig-nct/'
+    cp_flow_chaythat "$d"; nx_fresh "$d"
+  rm -f "$d/checkpoints.md"; pb_prodruns > "$d/prod-runs.md"
+    run "$1" pipeline-check next "$d" > "$T/ng.o" 2>&1; echo "ct-a | $(grep -c 'trình lần chạy thật' "$T/ng.o" || true)"
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| chay-that | điều phối viên xong | 2026-12-02 | ok |\n' > "$d/checkpoints.md"
+    rm -f "$d/prod-runs.md"
+    run "$1" pipeline-check next "$d" > "$T/ng.o" 2>&1; echo "ct-b | $(grep -c 'trình lần chạy thật' "$T/ng.o" || true)"
+    pb_prodruns | head -n 2 > "$d/prod-runs.md"
+    run "$1" pipeline-check next "$d" > "$T/ng.o" 2>&1; echo "ct-c | $(grep -c 'trình lần chạy thật' "$T/ng.o" || true)"
+    pb_prodruns > "$d/prod-runs.md"
+    run "$1" pipeline-check next "$d" > "$T/ng.o" 2>&1; grep 'review-done' "$T/ng.o" | sed 's/^/ct-d | /'
+    # duyet-xoa / gop
+    mkdir -p "$2/docs/housekeeping"
+    cp_mk_doc "$2" housekeeping-20261202; hd="$R/housekeeping-20261202"
+    nx_sed "$hd" analysis.md -e 's/^- \*\*Pipeline:\*\* Tài liệu.*/- **Pipeline:** Dọn dẹp/'
+    printf 'pipeline.Dọn dẹp = pipelines/housekeeping.md\nDọn dẹp | 1 | w | implementer | - | duyet-xoa | - | out.md | - | - | file:out.md\n' > "$hd/flow.conf"
+    run "$1" pipeline-check next "$hd" > "$T/ng.o" 2>&1; grep 'duyệt xoá' "$T/ng.o" | sed 's/^/dx-miss | /'
+    echo ok > "$2/docs/housekeeping/20261202-approved.txt"
+    run "$1" pipeline-check next "$hd" > "$T/ng.o" 2>&1; grep 'implementer · w' "$T/ng.o" | sed 's/^/dx-ok | /'
+    cp_mk_doc "$2" housekeeping-20261203; gd="$R/housekeeping-20261203"
+    nx_sed "$gd" analysis.md -e 's/^- \*\*Pipeline:\*\* Tài liệu.*/- **Pipeline:** Dọn dẹp/'
+    printf 'pipeline.Dọn dẹp = pipelines/housekeeping.md\nDọn dẹp | 1 | g | analyst | - | gop | - | out.md | - | - | file:out.md\n' > "$gd/flow.conf"
+    run "$1" pipeline-check next "$gd" > "$T/ng.o" 2>&1; grep 'gộp báo cáo' "$T/ng.o" | sed 's/^/gop-miss | /'
+    echo '# r' > "$2/docs/housekeeping/20261203-report.md"
+    run "$1" pipeline-check next "$gd" > "$T/ng.o" 2>&1; grep 'analyst · g' "$T/ng.o" | sed 's/^/gop-ok | /'
+    # dang
+    cp_mk_doc "$2" doc-dang; dd="$R/doc-dang"
+    printf 'pipeline.Tài liệu = pipelines/doc.md\nTài liệu | 1 | p | implementer | - | dang | - | out.md | - | - | file:out.md\n' > "$dd/flow.conf"
+    run "$1" pipeline-check next "$dd" > "$T/ng.o" 2>&1; grep 'dang (' "$T/ng.o" | sed 's/^/dang-miss | /'
+    printf '| Checkpoint | Kết quả | Ngày | Ghi chú |\n|---|---|---|---|\n| dang | điều phối viên xong | 2026-12-02 | PR |\n' > "$dd/checkpoints.md"
+    run "$1" pipeline-check next "$dd" > "$T/ng.o" 2>&1; grep 'implementer · p' "$T/ng.o" | sed 's/^/dang-ok | /'
+}
+step next-gate-a s_next_gate_fixtures
+expect next-gate-a "ct-a | 1"
+expect next-gate-a "ct-b | 1"
+expect next-gate-a "ct-c | 1"
+expect next-gate-a "ct-d | NEXT reviewer · review-done"
+expect next-gate-a "dx-miss | NEXT điều phối viên · duyệt xoá"
+expect next-gate-a "dx-ok | NEXT implementer · w"
+expect next-gate-a "gop-miss | NEXT điều phối viên · gộp báo cáo"
+expect next-gate-a "gop-ok | NEXT analyst · g"
+expect next-gate-a "dang-miss | NEXT điều phối viên · dang"
+expect next-gate-a "dang-ok | NEXT implementer · p"
 
 [ -n "${CONF_WORKER:-}" ] && exit 0   # worker xong phần của mình; phần dưới chỉ tiến trình chính chạy
 collect
 
-for lg in meta process pipelines unc setup-ps setup-sh installer-ps installer-sh; do
+for lg in meta process pipelines unc setup-ps setup-sh installer-ps installer-sh \
+    setup-upgrade-15-to-6 setup-upgrade-15-to-6-ps setup-rollback-6-to-15 setup-rollback-6-to-15-ps setup-upgrade-keeps-user-file; do
     if [ -s "$T/$lg.log" ]; then cat "$T/$lg.log"; FAILS=$((FAILS + $(grep -c '^✗' "$T/$lg.log")))
     else FAILS=$((FAILS + 1)); echo "✗ $lg: không có kết quả"; fi
 done

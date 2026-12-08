@@ -13,6 +13,6 @@ Output: `docs/spikes/<yyyymmdd>-<slug>.md` — kết luận + bằng chứng, **
 
 Hết timebox mà chưa có kết luận → dừng, báo user đã biết gì, còn thiếu gì, đề xuất gia hạn hoặc dừng.
 
-**Agent:** `technical-consultant` làm spike (so sánh phương án, nguồn, khuyến nghị — mỗi phương án một agent ∥ ghi `option-<n>.md`); câu hỏi kiến trúc thêm `solution-architect` (`solution-architect.md`). Điều phối viên gộp bảng so sánh + kết luận vào `docs/spikes/<yyyymmdd>-<slug>.md`; kết luận đưa vào `docs/work-plan.md` qua `planner` (hạng mục mới hoặc quyết định).
+**Agent:** `analyst` làm spike (so sánh phương án, nguồn, khuyến nghị — mỗi phương án một phiên ∥ ghi `option-<n>.md`); câu hỏi kiến trúc thêm file `solution-architect.md` (tên giữ, người viết `analyst`). Điều phối viên gộp bảng so sánh + kết luận vào `docs/spikes/<yyyymmdd>-<slug>.md`; kết luận đưa vào `docs/work-plan.md` qua `analyst` (hạng mục mới hoặc quyết định).
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Spike của bảng "Giao việc theo pipeline".

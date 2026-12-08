@@ -5,6 +5,8 @@
 #   setup.sh/.ps1 của sj96-workflow-setup cài các file này vào ~/.claude/agents, ~/.cursor/agents, ~/.codex/agents.
 #   Mục "## Phạm vi" cuối thân mỗi agent (giữa <!-- scope:begin --> và <!-- scope:end -->) sinh từ
 #   skills/sj96-work-pipeline/scope.conf và ghi lại vào chính file nguồn; frontmatter phải có hook guard-scope.
+#   Mục "## Output theo vai" ngay trước đó (giữa <!-- flow:begin --> và <!-- flow:end -->) sinh từ
+#   skills/sj96-work-pipeline/flow.conf: các dòng bước có người làm = agent; agent không có dòng → không có mục.
 # Model theo tầng lấy từ agents/models.conf. File sinh ra có dòng "Sinh bởi agents-sync" — không sửa tay.
 # description của bản sinh luôn ghi trong nháy kép (escape \ và ") — YAML (cursor/opencode/copilot) lẫn TOML (codex).
 # Mọi đường dẫn biến dùng -LiteralPath / [IO.*] (đường dẫn repo có [ ] không bị hiểu là wildcard).
@@ -137,9 +139,51 @@ function Get-ScopeBlock($a) {  # → @{ errs = lỗi; lines = dòng mục Phạm
     return @{ errs = @(); lines = $lines }
 }
 
+# Mục "Output theo vai" (R26, BR-16): dòng bước của flow.conf (11 cột) gom theo người làm (cột 4) — như FLOWBLK của bản sh.
+$flow = Join-Path $root "skills\sj96-work-pipeline\flow.conf"
+$FlowRel = "skills/sj96-work-pipeline/flow.conf"
+$flowRows = @()  # mỗi phần tử: @{ ln = số dòng; c = 11 ô đã trim }
+$flowErrs = @()
+if (Test-Path -LiteralPath $flow) {
+    $ln = 0
+    foreach ($l in (Read-Lines $flow)) {
+        $ln++; $t = $l.Trim(" `t")
+        if ($t -eq "" -or $t.StartsWith("#") -or $t.IndexOf("|") -lt 0) { continue }
+        $c = $t.Split("|")
+        if ($c.Count -ne 11) { $flowErrs += "$FlowRel`:$ln`: cần 11 cột, có $($c.Count)"; continue }
+        $c = @($c | ForEach-Object { $_.Trim(" `t") })
+        $flowRows += , @{ ln = $ln; c = $c }
+        $w = $c[3]   # người làm phải có file nguồn (lỗi theo thứ tự dòng, như bản sh)
+        if ($w -eq "" -or -not (Test-Path -LiteralPath (Join-Path $src "$w.md") -PathType Leaf)) { $flowErrs += "$FlowRel`:$ln`: người làm '$w' không có trong $SrcRel/" }
+    }
+}
+function Get-FlowBlock($a) {
+    $rows = @()
+    foreach ($r in $flowRows) {
+        $c = $r.c
+        if ($c[3] -cne $a) { continue }
+        $s = "- $($c[0]) · ``$($c[2])``"
+        if ($c[4] -ne "") { $s += " (khi $($c[4]))" }
+        $o = if ($c[7] -eq "-") { "" } else { $c[7] }
+        if ($c[8] -ne "" -and $c[8] -ne "-") { $o += $(if ($o -eq "") { "" } else { " " }) + "(template $($c[8]))" }
+        if ($c[9] -ne "" -and $c[9] -ne "-") { $o = if ($o -eq "") { $c[9] } else { "$o + $($c[9])" } }
+        if ($o -eq "") { $o = "—" }
+        $rows += "$s → $o · xong khi $($c[10])"
+    }
+    if ($rows.Count -eq 0) { return , @() }
+    return , (@(
+        "<!-- flow:begin — sinh bởi agents-sync từ sj96-work-pipeline/flow.conf, không sửa tay -->",
+        "## Output theo vai",
+        "",
+        "Bước của bạn trong ``sj96-work-pipeline/flow.conf`` (``pipeline-check next`` in dòng ``NEXT`` cho từng hồ sơ). Output và handoff tính từ thư mục hồ sơ ``docs/features/<slug>/``, template từ ``sj96-work-pipeline/``; handoff theo ``templates/handoff.md`` (≤ 30 dòng, chạy lại thì ghi đè).",
+        ""
+    ) + $rows + @("<!-- flow:end -->"))
+}
+
 $out = @{}  # rel → nội dung
 if (-not (Test-Path -LiteralPath $src -PathType Container)) { Write-Output "Không có $src"; Write-Output "RESULT: FAIL"; exit 1 }
 if (-not (Test-Path -LiteralPath $scope)) { Err "skills/sj96-work-pipeline/scope.conf: không có — cần bảng phạm vi của agent" }
+foreach ($e in $flowErrs) { Err $e }
 
 $files = @(Get-ChildItem -LiteralPath $src -Filter *.md -File)
 [Array]::Sort([string[]]($files | ForEach-Object { $_.Name }), $files, [StringComparer]::Ordinal)
@@ -176,18 +220,21 @@ foreach ($f in $files) {
         foreach ($e in $sb.errs) { Err "$rel`: $e" }
         $block = $sb.lines
     }
-    # Thân = phần viết tay (bỏ mục phạm vi cũ và dòng trống cuối) + mục phạm vi mới; ghi ngược vào nguồn.
+    $flowBlock = Get-FlowBlock $name
+    # Thân = phần viết tay (bỏ mục Output theo vai, mục phạm vi cũ và dòng trống cuối) + mục Output theo vai + mục phạm vi
+    # mới; ghi ngược vào nguồn.
     $hand = @(); $inBlock = $false
     foreach ($l in $parts.body) {
-        if ($l.StartsWith("<!-- scope:begin")) { $inBlock = $true }
+        if ($l.StartsWith("<!-- scope:begin", [StringComparison]::Ordinal) -or $l.StartsWith("<!-- flow:begin", [StringComparison]::Ordinal)) { $inBlock = $true }
         if (-not $inBlock) { $hand += $l }
-        if ($l.StartsWith("<!-- scope:end -->")) { $inBlock = $false }
+        if ($l.StartsWith("<!-- scope:end -->", [StringComparison]::Ordinal) -or $l.StartsWith("<!-- flow:end -->", [StringComparison]::Ordinal)) { $inBlock = $false }
     }
     $n = $hand.Count; while ($n -gt 0 -and $hand[$n - 1] -match '^[ \t]*$') { $n-- }
     [string[]]$hand = if ($n -gt 0) { $hand[0..($n - 1)] } else { @() }
     if ($hand.Count -eq 0) { Err "$rel`: thân file rỗng (Cursor bỏ qua agent không có thân)" }
     [string[]]$body = $hand
-    if ($block.Count) { [string[]]$body = @($hand) + @("") + @($block) }
+    if ($flowBlock.Count) { [string[]]$body = @($body) + @("") + @($flowBlock) }
+    if ($block.Count) { [string[]]$body = @($body) + @("") + @($block) }
     $out["$SrcRel/$base.md"] = ((@("---") + $parts.fm + @("---", "") + $body) -join "`n") + "`n"
     if (($body -join "`n").Contains("'''")) { Err "$rel`: thân file không được chứa ''' (phá chuỗi TOML)" }
     $note = @()

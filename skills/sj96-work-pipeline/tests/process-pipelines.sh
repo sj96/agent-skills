@@ -22,13 +22,13 @@ performance|Hiệu năng|perf-|A|-|tech-lead solution-architect qc-manager
 data-fix|Sửa dữ liệu|data-|A|prod|tech-lead qc-manager
 ui-from-design|UI từ thiết kế|ui-|A|-|ui-ux-engineer tech-lead qc-manager
 ux-design|Thiết kế UI/UX|ux-|A|-|ui-ux-engineer tech-lead qc-manager
-incident|Sự cố|inc-|B|-|analyst doc-writer
-release|Release|rel-|B|prod|verifier doc-writer
+incident|Sự cố|inc-|B|-|analyst implementer
+release|Release|rel-|B|prod|verifier implementer
 requirement-analysis|Phân tích|req-|B|-|analyst
-code-review|Review|rv-|B|-|tech-lead
+code-review|Review|rv-|B|-|reviewer
 test-run|Kiểm thử|run-|B|-|verifier
-security-audit|Audit bảo mật|sec-|B|-|security-auditor
-planning|Lập kế hoạch|plan-|B|-|planner analyst'
+security-audit|Audit bảo mật|sec-|B|-|reviewer
+planning|Lập kế hoạch|plan-|B|-|analyst'
 
     # 1 Đủ 15 file pipeline; mỗi file ghi đúng `Pipeline: <giá trị>`, hồ sơ `docs/features/<tiền tố>`, trỏ hàng ma trận;
     #   loại B nói `--stage report`; pipeline chạy trên môi trường thật nhắc `prod-runs.md`.
@@ -100,11 +100,12 @@ EOF
     [ -f "$W/templates/design-spec.md" ] || b="$b thiếu templates/design-spec.md;"
     qrep templates "$b"
 
-    # 5 scope.conf: 3 vùng mới đứng trước zone.docs; quyền theo hợp đồng; không agent nào ghi prodrun; agent security-auditor.
+    # 5 scope.conf: vùng mới đứng trước zone.docs; quyền theo hợp đồng (6 agent gộp — R7, R18, R21, R32, TS-35, TS-95);
+    #   không agent nào ghi prodrun, checkpoints.
     b=""
     zl() { grep -nE "^zone\.$1 *=" "$SC" | head -n 1 | cut -d: -f1; }
     d=$(zl docs)
-    for z in prodrun report design; do
+    for z in prodrun report design handoff initgap checkpoints; do
         n=$(zl "$z"); [ -n "$n" ] || { b="$b thiếu zone.$z;"; continue; }
         [ -n "$d" ] && [ "$n" -lt "$d" ] || b="$b zone.$z không đứng trước zone.docs;"
         grep -qE "^desc\.$z *=" "$SC" || b="$b thiếu desc.$z;"
@@ -112,26 +113,52 @@ EOF
     grep -E '^zone\.prodrun *=' "$SC" | grep -qF 'docs/features/*/prod-runs.md' || b="$b zone.prodrun sai đường dẫn;"
     grep -E '^zone\.report *=' "$SC" | grep -qF 'docs/features/*/report.md' || b="$b zone.report sai đường dẫn;"
     grep -E '^zone\.design *=' "$SC" | grep -qF 'docs/design/**' || b="$b zone.design sai đường dẫn;"
-    grep -E '^agent\.[^.]+\.write *=' "$SC" | grep -qE '(=|,) *prodrun *(,|$)' && b="$b có agent ghi prodrun;"
-    for a in doc-writer verifier analyst planner security-auditor tech-lead qc-manager; do qwrites "$a" report || b="$b $a không ghi được report;"; done
-    qwrites ui-ux-engineer design || b="$b ui-ux-engineer không ghi được design;"
-    qwrites security-auditor reviews || b="$b security-auditor không ghi được reviews;"
-    grep -qE '^agent\.security-auditor\.read *= *\*' "$SC" || b="$b security-auditor chưa đọc được *;"
-    grep -qE '^agent\.security-auditor\.external *=' "$SC" || b="$b security-auditor thiếu external;"
+    grep -E '^zone\.handoff *=' "$SC" | grep -qF 'docs/features/*/handoff/**' || b="$b zone.handoff sai đường dẫn;"
+    grep -E '^zone\.initgap *=' "$SC" | grep -qF 'docs/init-gap-report.md' || b="$b zone.initgap sai đường dẫn;"
+    grep -E '^zone\.checkpoints *=' "$SC" | grep -qF 'docs/features/*/checkpoints.md' || b="$b zone.checkpoints sai đường dẫn;"
+    for z in prodrun checkpoints; do
+        grep -E '^agent\.[^.]+\.write *=' "$SC" | grep -qE "(=|,) *$z *(,|\$)" && b="$b có agent ghi $z;"
+    done
+    for a in analyst implementer verifier reviewer; do qwrites "$a" report || b="$b $a không ghi được report;"; done
+    qwrites implementer design || b="$b implementer không ghi được design;"
+    for a in analyst implementer qc-engineer verifier reviewer; do
+        qwrites "$a" handoff || b="$b $a không ghi được handoff;"
+        grep -qE "^agent\.$a\.read *= *\*" "$SC" || b="$b $a chưa đọc được *;"
+    done
+    qwrites analyst initgap || b="$b analyst không ghi được initgap;"
+    qwrites reviewer reviews || b="$b reviewer không ghi được reviews;"
+    grep -E '^agent\.reviewer\.external *=' "$SC" | grep -qF 'chạy cục bộ công cụ quét' || b="$b reviewer thiếu quét cục bộ ở external;"
     qrep scope "$b"
 
-    # 6 Agent + playbook security-auditor; bảng "mỗi file một chủ" có report.md, prod-runs.md, docs/design; quay về user khi
-    #   duyệt từng lần chạy môi trường thật; danh sách agent 15.
+    # 5 Agent nguồn + playbook lăng kính security-auditor; bảng chủ file; README/setup nói 5 agent.
     b=""
-    [ -f "$AG/security-auditor.md" ] || b="$b thiếu agents/security-auditor.md;"
-    grep -qE '^model: *opus' "$AG/security-auditor.md" 2>/dev/null || b="$b security-auditor không ở tầng mạnh (opus);"
-    grep -qF -- '--agent security-auditor' "$AG/security-auditor.md" 2>/dev/null || b="$b security-auditor thiếu hook guard-scope;"
+    for a in analyst implementer qc-engineer verifier reviewer; do
+        [ -f "$AG/$a.md" ] || b="$b thiếu agents/$a.md;"
+    done
+    n=$(ls "$AG"/*.md 2>/dev/null | wc -l | tr -d ' ')
+    [ "$n" -ge 5 ] || b="$b agents/ ít hơn 5 file;"
     [ -f "$SK/sj96-expert-review/roles/security-auditor.md" ] || b="$b thiếu playbook roles/security-auditor.md;"
-    grep -qF '`security-auditor`' "$SK/sj96-expert-review/SKILL.md" || b="$b expert-review SKILL.md chưa có vai security-auditor;"
-    grep -qF '`security-auditor`' "$O" || b="$b orchestration bảng Agent thiếu security-auditor;"
+    grep -qF '`security-auditor`' "$SK/sj96-expert-review/SKILL.md" || b="$b expert-review SKILL.md chưa có lăng kính security-auditor;"
+    grep -qF 'lăng kính' "$O" || b="$b orchestration thiếu mô tả lăng kính;"
     for x in '`report.md`' '`prod-runs.md`' '`docs/design/<slug>/`'; do grep -E '^\| ' "$O" | grep -qF "$x" || b="$b orchestration bảng chủ file thiếu $x;"; done
     grep -F 'Chỉ quay về user' "$O" | grep -qF 'môi trường thật' || b="$b lý do quay về user thiếu duyệt chạy môi trường thật;"
-    grep -qF '15 agent' "$SK/sj96-workflow-setup/SKILL.md" || b="$b sj96-workflow-setup/SKILL.md chưa ghi 15 agent;"
-    grep -qF '`security-auditor`' "$SK/../README.md" || b="$b README.md chưa liệt kê security-auditor;"
+    grep -qF '5 agent' "$SK/sj96-workflow-setup/SKILL.md" || b="$b sj96-workflow-setup/SKILL.md chưa ghi 5 agent;"
+    grep -qF '`security-auditor`' "$SK/../README.md" || b="$b README.md chưa liệt kê lăng kính security-auditor;"
     qrep agents "$b"
+
+    # 7 Dọn dẹp + khởi tạo project theo 6 agent (R2, R3, R21, TS-32, TS-115): housekeeping — `analyst` quét, `implementer`
+    #   xoá, không còn agent `housekeeper`; project-init — điều phối viên chạy, `analyst` viết docs/init-gap-report.md;
+    #   templates/AGENTS.md liệt kê đủ 6 agent + 6 lăng kính, không còn agent đã gộp.
+    b=""; HK="$SK/sj96-housekeeping/SKILL.md"; PI="$SK/sj96-project-init/SKILL.md"; TA="$SK/sj96-project-init/templates/AGENTS.md"
+    grep -qF 'housekeeper' "$HK" && b="$b housekeeping còn housekeeper;"
+    grep -F '**Quét**' "$HK" | grep -qF '`analyst`' || b="$b housekeeping: bước Quét không giao analyst;"
+    grep -qF '`implementer` xoá' "$HK" || b="$b housekeeping: không giao implementer xoá;"
+    grep -F 'Ai làm' "$PI" | grep -qF 'điều phối viên' || b="$b project-init chưa nói điều phối viên chạy;"
+    grep -F 'init-gap-report.md' "$PI" | grep -qF '`analyst`' || b="$b project-init: gap report không do analyst viết;"
+    r=$(grep -F '**Agent:**' "$TA")
+    for x in analyst implementer qc-engineer verifier reviewer solution-architect tech-lead qc-manager ui-ux-engineer technical-consultant security-auditor 'lăng kính'; do
+        qhas "$r" "$x" || b="$b templates/AGENTS.md thiếu $x;"
+    done
+    for x in planner doc-writer housekeeper; do qhas "$r" "\`$x\`" && b="$b templates/AGENTS.md còn $x;"; done
+    qrep cleanup-init-roles "$b"
 }

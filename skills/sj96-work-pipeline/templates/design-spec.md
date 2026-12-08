@@ -1,6 +1,6 @@
 # <Tên màn hình / luồng> — Thiết kế UI/UX
 
-<!-- Đặt tại docs/design/<slug>/spec.md (pipeline Thiết kế UI/UX, hồ sơ docs/features/ux-<slug>/). Agent ui-ux-engineer viết.
+<!-- Đặt tại docs/design/<slug>/spec.md (pipeline Thiết kế UI/UX, hồ sơ docs/features/ux-<slug>/). Agent implementer viết.
      Đi kèm prototype HTML tĩnh docs/design/<slug>/prototype/index.html — bấm thử được, đủ mọi trạng thái trong mục 3.
      Mỗi khẳng định có nguồn (U-/R- trong analysis.md, Figma, quan sát app thật, guideline nền tảng). Xoá comment này khi dùng. -->
 

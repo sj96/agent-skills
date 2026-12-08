@@ -12,7 +12,7 @@ Hồ sơ: `docs/features/ui-<slug>/` — cùng bộ file, cùng `pipeline-check`
 
 | # | Bước | Khác Feature ở đâu |
 |---|---|---|
-| 1 | Phân tích | **Nguồn**: Figma (file, frame, node id, phiên bản/ngày), ảnh, URL. **Trích** (ui-ux-engineer ∥ analyst): danh sách màn/thành phần; **token** (màu, chữ, khoảng cách, bo góc, bóng) → ánh xạ vào token có sẵn trong code, token mới ghi riêng; **trạng thái**: mặc định, hover/pressed/focus/disabled, **trống, đang tải, lỗi**, mất mạng, không có quyền; breakpoint; nội dung + i18n; tài sản (icon/ảnh, định dạng, kích thước). Thiết kế thiếu trạng thái/breakpoint → câu hỏi kèm phương án, không tự chế |
+| 1 | Phân tích | **Nguồn**: Figma (file, frame, node id, phiên bản/ngày), ảnh, URL. **Trích** (`analyst` ∥ lăng kính `ui-ux-engineer` khi brief yêu cầu quan sát): danh sách màn/thành phần; **token** (màu, chữ, khoảng cách, bo góc, bóng) → ánh xạ vào token có sẵn trong code, token mới ghi riêng; **trạng thái**: mặc định, hover/pressed/focus/disabled, **trống, đang tải, lỗi**, mất mạng, không có quyền; breakpoint; nội dung + i18n; tài sản (icon/ảnh, định dạng, kích thước). Thiết kế thiếu trạng thái/breakpoint → câu hỏi kèm phương án, không tự chế |
 | 2 | Output | Màn/thành phần + trạng thái + breakpoint giao lần này |
 | 3 | Cấu trúc + ảnh hưởng | Tìm component có sẵn bằng công cụ trước khi tạo mới; token qua biến/theme, không hardcode giá trị; nơi đặt file theo `docs/conventions.md`. Mức ảnh hưởng hệ thống không bắt buộc |
 | 4 | Acceptance 🔒 | **So screenshot** với thiết kế theo **ngưỡng user chốt** (vd sai khác pixel ≤ 1%, lệch vị trí ≤ 2 px, ΔE màu ≤ 2) ở từng breakpoint (vd 360, 768, 1440) — snapshot test (vd Playwright `toHaveScreenshot`); mỗi trạng thái **trống / đang tải / lỗi** một scenario; **responsive**: không tràn ngang, không cắt chữ; **a11y**: axe 0 lỗi critical/serious, tương phản WCAG 2.2 AA, vùng chạm ≥ 44 pt/48 dp, thứ tự focus và nhãn cho screen reader; nội dung khớp từng chữ |
@@ -22,6 +22,6 @@ Hồ sơ: `docs/features/ui-<slug>/` — cùng bộ file, cùng `pipeline-check`
 
 Không làm: tự chế trạng thái/breakpoint thiết kế không có; hardcode màu/px thay vì token; nới ngưỡng so screenshot hoặc cập nhật ảnh baseline để PASS (chỉ khi thiết kế đổi và user quyết); thêm hành vi/API ngoài phạm vi (→ Feature).
 
-**Review và kế hoạch tổng:** `Pipeline: UI từ thiết kế`. Trước checkpoint: `ui-ux-engineer`, `tech-lead`, `qc-manager` (+ `technical-consultant` khi thư viện UI mới) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done` (khuyến nghị `ui-ux-engineer` review kết quả trên thiết bị/trình duyệt). Hạng mục có trong `docs/work-plan.md`.
+**Review và kế hoạch tổng:** `Pipeline: UI từ thiết kế`. Trước checkpoint: `reviewer` · lăng kính `ui-ux-engineer`, `tech-lead`, `qc-manager` (+ `technical-consultant` khi thư viện UI mới) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng UI từ thiết kế của bảng "Giao việc theo pipeline".

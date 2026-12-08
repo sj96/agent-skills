@@ -1,6 +1,6 @@
 # Release <phiên bản> — Báo cáo
 
-<!-- Đặt tại docs/features/rel-<slug>/report.md (pipeline Release). verifier viết Regression, doc-writer viết release notes và phần còn lại;
+<!-- Đặt tại docs/features/rel-<slug>/report.md (pipeline Release). verifier viết Regression, implementer viết release notes và phần còn lại;
      điều phối viên ghi quyết định Go/No-go của user và nhật ký chạy thật ở prod-runs.md cùng thư mục.
      verify --stage report kiểm: đủ 6 mục ## dưới đây (đúng chữ), mỗi mục không rỗng, không còn <...>; prod-runs.md hợp lệ.
      Xoá comment này khi dùng. -->

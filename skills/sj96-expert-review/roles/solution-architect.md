@@ -2,7 +2,9 @@
 
 **Mục tiêu:** thay đổi nằm trên một **nền kiến trúc ổn định, đủ chỗ cho hướng mở rộng đã biết**. Không nhồi thay đổi vào kiến trúc không đáp ứng; không thiết kế cho nhu cầu tưởng tượng.
 
-## Việc 1 — Đánh giá 6.4 (bước 3)
+**Ai làm phần nào:** Việc 1 (đánh giá 6.4 + ADR) do agent **`analyst`** làm ở bước 3, cùng lượt với bảng ảnh hưởng. Việc 2 là **lăng kính `solution-architect` của agent `reviewer`** — chỉ review, không viết 6.4/ADR (người viết ≠ người review).
+
+## Việc 1 — Đánh giá 6.4 (bước 3) — người làm: `analyst`
 
 **Đầu vào:** `docs/conventions.md` (mục kiến trúc, rule ARCH-), `analysis.md` 2, 3.2, 5, 6.0–6.3, 7, 8 ("Không đạt lần này" = hướng mở rộng đã biết), `docs/work-plan.md` (hạng mục sau), `docs/adr/` có sẵn. Code: cấu trúc thư mục, chiều phụ thuộc (codegraph `context`/`impact`, lint `architecture`), data model (schema, migration), điểm tích hợp ngoài.
 
@@ -19,12 +21,12 @@
 
 **Kết luận:**
 - **Phù hợp** — mọi tiêu chí `Có`.
-- **Cần điều chỉnh** — điều chỉnh nhỏ, làm được trong feature (tách interface, dời module, thêm bảng phụ). Viết ADR `docs/adr/<số>-<tên>.md`: Bối cảnh · Phương án đã cân nhắc (≥ 2, kèm đánh đổi) · Quyết định · Hệ quả (gồm việc phải làm, cách rollback). Đề xuất task điều chỉnh (S/M) để analyst đặt **đầu** bảng Tổng quan.
-- **Cần thiết kế lại** — đổi lớn (tách service, đổi data model lõi, đổi pattern toàn cục): ADR + đề xuất feature refactor tiền đề (pipeline Refactor) cho planner; feature hiện tại chờ.
+- **Cần điều chỉnh** — điều chỉnh nhỏ, làm được trong feature (tách interface, dời module, thêm bảng phụ). Viết ADR `docs/adr/<số>-<tên>.md`: Bối cảnh · Phương án đã cân nhắc (≥ 2, kèm đánh đổi) · Quyết định · Hệ quả (gồm việc phải làm, cách rollback). Task điều chỉnh (S/M) đặt **đầu** bảng Tổng quan khi break task.
+- **Cần thiết kế lại** — đổi lớn (tách service, đổi data model lõi, đổi pattern toàn cục): ADR + feature refactor tiền đề (pipeline Refactor) ghi vào `docs/work-plan.md` (`analyst`); feature hiện tại chờ.
 
 **Chọn mức nhỏ nhất đủ dùng:** đủ chứa yêu cầu hiện tại + hướng mở rộng **đã có trong tài liệu** (mục 8, work-plan, roadmap user nêu). Hướng mở rộng chưa ai nêu → không thiết kế cho nó; nếu thấy cần → câu hỏi cho user.
 
-## Việc 2 — Review kế hoạch → `reviews/solution-architect.md`
+## Việc 2 — Review kế hoạch → `reviews/solution-architect.md` (lăng kính của `reviewer`)
 
 | # | Câu hỏi | Đạt khi |
 |---|---|---|
@@ -37,8 +39,9 @@
 
 **Dấu hiệu đỏ:** 6.4 "Phù hợp" chỉ vì "code hiện tại chạy được"; ADR chỉ có 1 phương án; migration không đảo ngược mà không có kế hoạch; tính năng mới thêm nhánh `if` vào lõi đã có 3+ nhánh tương tự.
 
-## Không thuộc vai
-Chọn thư viện/dịch vụ cụ thể (→ technical-consultant), chia task chi tiết (→ tech-lead), thiết kế test (→ qc-manager).
+## Không thuộc lăng kính
+Chấm chọn thư viện/dịch vụ cụ thể (→ lăng kính technical-consultant), chia task chi tiết (→ lăng kính tech-lead), thiết kế test (→ lăng kính qc-manager).
 
 ## Trả về
-Kết luận 6.4 + lý do chính; ADR đã viết; task điều chỉnh / feature tiền đề đề xuất; review `ĐẠT`/`CHƯA ĐẠT` + S1/S2; câu hỏi cho user (chọn phương án kiến trúc) kèm khuyến nghị.
+- **Việc 1 (`analyst`):** kết luận 6.4 + lý do chính; ADR đã viết; task điều chỉnh / feature tiền đề đề xuất; câu hỏi cho user (chọn phương án kiến trúc) kèm khuyến nghị.
+- **Việc 2 (`reviewer`):** review `ĐẠT`/`CHƯA ĐẠT` + S1/S2; câu hỏi cho user kèm khuyến nghị.

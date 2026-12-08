@@ -12,14 +12,14 @@ Hồ sơ nhẹ (loại B): `docs/features/rel-<slug>/` (vd `rel-2.4.0`) — `ana
 
 | # | Bước | Làm gì | Ai |
 |---|---|---|---|
-| 1 | Chốt phạm vi | Từ `docs/work-plan.md`: chỉ hạng mục `Xong` (`verify --stage done` PASS); hạng mục chưa xong không vào → **checkpoint**: user xác nhận phạm vi | `planner` |
+| 1 | Chốt phạm vi | Từ `docs/work-plan.md`: chỉ hạng mục `Xong` (`verify --stage done` PASS); hạng mục chưa xong không vào → **checkpoint**: user xác nhận phạm vi | `analyst` |
 | 2 | Build ứng viên | Một build/commit cố định cho cả release (tag/push chỉ khi user yêu cầu) | điều phối viên |
-| 3 | Regression tổng | Toàn bộ unit + lint + Gauge regression (tối thiểu mọi `s1`–`s2`, mọi area) trên **đúng build ứng viên**, Gauge 3 lần, báo cáo JSON → mục Regression. FAIL → hạng mục Sửa lỗi, build mới, chạy lại toàn bộ | `verifier` (+ `automation-engineer`) |
-| 4 | Release notes | Phạm vi + thay đổi với người dùng → mục Phạm vi của `report.md`; điều phối viên chép vào `CHANGELOG.md` gốc | `doc-writer` |
+| 3 | Regression tổng | Toàn bộ unit + lint + Gauge regression (tối thiểu mọi `s1`–`s2`, mọi area) trên **đúng build ứng viên**, Gauge 3 lần, báo cáo JSON → mục Regression. FAIL → hạng mục Sửa lỗi, build mới, chạy lại toàn bộ | `verifier` (+ `qc-engineer`) |
+| 4 | Release notes | Phạm vi + thay đổi với người dùng → mục Phạm vi của `report.md`; điều phối viên chép vào `CHANGELOG.md` gốc | `implementer` |
 | 5 | **Go/No-go** | Điều phối viên trình Regression + rủi ro còn lại + đề xuất → **checkpoint: user quyết** → ghi nguyên văn | user |
 | 6 | Triển khai | Từng môi trường theo thứ tự (staging → prod, canary nếu có); **mỗi lần chạy trên môi trường thật: user duyệt lần đó → điều phối viên chạy → smoke → một dòng `prod-runs.md`** | điều phối viên |
 | 7 | Theo dõi | Chỉ số + ngưỡng + thời lượng (từ analysis/user); vượt ngưỡng → đề xuất rollback → user duyệt → điều phối viên chạy → một dòng `prod-runs.md` | điều phối viên |
-| 8 | Đóng | `reviewer-done` ĐẠT → `verify --stage report`; `planner` cập nhật hạng mục đã release; lesson nếu có | `reviewer`, `planner` |
+| 8 | Đóng | `reviewer-done` ĐẠT → `verify --stage report`; `analyst` cập nhật hạng mục đã release trong `docs/work-plan.md`; lesson nếu có | `reviewer`, `analyst` |
 
 **Chạy trên môi trường thật:** chỉ **điều phối viên** chạy lệnh trên môi trường thật và ghi `prod-runs.md`, ngay sau khi user duyệt **từng lần**. Agent không ghi `prod-runs.md` (hook chặn).
 

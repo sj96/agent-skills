@@ -1,6 +1,6 @@
 # Sự cố — <tiêu đề ngắn> — Postmortem
 
-<!-- Đặt tại docs/features/inc-<slug>/report.md (pipeline Sự cố). analyst điều tra (Timeline, Root cause), doc-writer viết postmortem.
+<!-- Đặt tại docs/features/inc-<slug>/report.md (pipeline Sự cố). analyst điều tra (Timeline, Root cause), implementer viết phần postmortem còn lại.
      verify --stage report kiểm: đủ 6 mục ## dưới đây (đúng chữ), mỗi mục không rỗng, không còn <...>; Action items là bảng có cột Hạng mục.
      Không đổ lỗi cá nhân: mô tả hệ thống/quy trình đã để lỗi xảy ra; người ghi theo vai trò. Xoá comment này khi dùng. -->
 

@@ -1,7 +1,7 @@
 # Review — <vai> — <slug>
 
-<!-- Đặt tại docs/features/<slug>/reviews/<vai>.md. Vai: solution-architect | tech-lead | qc-manager | ui-ux-engineer |
-     technical-consultant (review kế hoạch), reviewer-plan (cổng kế hoạch), reviewer-done (cổng hoàn thành).
+<!-- Đặt tại docs/features/<slug>/reviews/<ID>.md. Lăng kính (ID giữ tên cũ): solution-architect | tech-lead | qc-manager | ui-ux-engineer |
+     technical-consultant — do agent reviewer viết theo roles/<ID>.md; reviewer-plan / reviewer-done (cổng).
      Review lại sau khi xử lý phát hiện: cập nhật Trạng thái + Kết luận, không tạo file mới.
      pipeline-check verify kiểm: Kết luận ĐẠT; S1 "Đã xử lý"; S2 "Đã xử lý" hoặc "Chấp nhận — user đồng ý <ngày> ...";
      reviewer-plan mới hơn analysis/acceptance/tasks và mọi review chuyên gia; reviewer-done mới hơn mọi file đã đổi. -->

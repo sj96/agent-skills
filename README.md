@@ -69,14 +69,13 @@ Chạy setup với `--uninstall` (gỡ agent + hook), rồi `npx skills remove -
 
 **Agent** (`skills/sj96-workflow-setup/agents/`, sinh sẵn bản Cursor/Codex/OpenCode/Copilot trong `generated/`): mỗi agent chỉ được đọc/sửa các vùng được phép (Claude Code chặn bằng hook).
 
-| Nhóm | Agent |
+| Agent làm việc | `analyst`, `implementer`, `qc-engineer`, `verifier`, `reviewer` |
 |---|---|
-| Điều phối | `planner` (kế hoạch tổng `docs/work-plan.md`) |
-| Làm việc | `analyst`, `test-designer`, `implementer`, `automation-engineer`, `doc-writer`, `housekeeper` |
-| Kiểm | `verifier` (chạy kiểm thử), `reviewer` (cổng kế hoạch + cổng hoàn thành) |
-| Chuyên gia | `solution-architect`, `technical-consultant`, `qc-manager`, `tech-lead`, `ui-ux-engineer`, `security-auditor` |
+| Lăng kính review (playbook `sj96-expert-review`, do `reviewer` thực hiện) | `solution-architect`, `technical-consultant`, `qc-manager`, `tech-lead`, `ui-ux-engineer`, `security-auditor` |
 
-**Song song:** việc không phụ thuộc nhau được giao cùng lúc (phân tích ∥ khảo sát UI ∥ tư vấn công nghệ, review chuyên gia ∥). Task triển khai xếp đợt bằng `pipeline-check waves` theo phụ thuộc và file trong bảng Output; mỗi agent ghi changelog riêng, điều phối viên gộp bằng `pipeline-check merge-changelog`.
+Điều phối viên chạy `pipeline-check next` và giao theo dòng `NEXT`; `analyst` giữ `docs/work-plan.md` khi được giao kế hoạch tổng.
+
+**Song song:** việc không phụ thuộc nhau giao cùng lúc; task sau `freeze` xếp đợt bằng `pipeline-check waves`; mỗi agent ghi `changelog/T<n>.md`, điều phối viên gộp bằng `pipeline-check merge-changelog`.
 
 **Hook:**
 
@@ -101,6 +100,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1        # Windows
 sh install.sh                                               # macOS / Linux
 sh skills/sj96-work-pipeline/tests/conformance.sh           # kiểm script sh và PowerShell cho cùng kết quả
 ```
+
+Windows: thêm `C:\Program Files\Git\bin` vào PATH (không dùng `Git\usr\bin`) trước khi chạy `pipeline-check lint` bằng bản `.ps1`.
 
 `install.*` link skill từ bản clone (sửa là có hiệu lực ngay), sinh lại agent cho Cursor/Codex/OpenCode/Copilot, rồi chạy cùng setup như người dùng. Luật làm việc trong repo nằm ở [AGENTS.md](AGENTS.md).
 

@@ -1,6 +1,6 @@
 # Audit bảo mật — <hệ thống / module> — Báo cáo
 
-<!-- Đặt tại docs/features/sec-<slug>/report.md (pipeline Audit bảo mật). security-auditor viết.
+<!-- Đặt tại docs/features/sec-<slug>/report.md (pipeline Audit bảo mật). reviewer · lăng kính security-auditor viết.
      verify --stage report kiểm: đủ mục ## dưới đây (đúng chữ), không còn <...>; Phát hiện là bảng có cột Mức (S1–S4).
      Không in giá trị secret — chỉ vị trí + loại, giá trị che (vd `AKIA****`). S1 đã báo điều phối viên ngay khi xác nhận.
      Xoá comment này khi dùng. -->
@@ -30,4 +30,4 @@ Mức theo `sj96-project-init/standards/severity.md` (+ CVSS nếu có). Không 
 ## Kết luận
 - **Tổng hợp:** <S1: 1 · S2: 2 · S3: 4 · S4: 1>
 - **Đánh giá:** <đạt/không đạt mức ASVS đã chọn; điều cần làm trước release>
-- **Việc tiếp theo:** <hạng mục Sửa lỗi / Nâng cấp đã đề xuất cho planner; secret cần user xoay vòng>
+- **Việc tiếp theo:** <hạng mục Sửa lỗi / Nâng cấp đã đề xuất cho analyst (kế hoạch tổng); secret cần user xoay vòng>

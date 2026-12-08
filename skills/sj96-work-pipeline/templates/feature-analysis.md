@@ -15,10 +15,17 @@
      Loại B (đầu ra là báo cáo report.md, không acceptance/freeze, verify --stage report): Sự cố inc-* | Release rel-* | Phân tích req-* | Review rv-* | Kiểm thử run-* | Audit bảo mật sec-* | Lập kế hoạch plan-*.
      Slug có tiền tố trên thì Pipeline phải đúng giá trị tương ứng (và ngược lại). -->
 - **Tính năng:** <slug tính năng> <!-- = thư mục spec specs/<nhóm>/<tính năng>/ = tag spec; Feature: trùng slug hồ sơ -->
-- **Đổi UI/UX:** Không <!-- Có → ui-ux-engineer review kế hoạch -->
-- **Công nghệ mới:** Không <!-- Có (thư viện/dịch vụ/framework mới, đổi công nghệ) → technical-consultant review kế hoạch -->
+- **Đổi UI/UX:** Không <!-- Có → lăng kính ui-ux-engineer (reviewer) -->
+- **Công nghệ mới:** Không <!-- Có (thư viện/dịch vụ/framework mới, đổi công nghệ) → lăng kính technical-consultant (reviewer); có thể chạy bước so-phuong-an (analyst) -->
 - **In scope:**
 - **Out of scope:**
+<!-- Field lựa chọn (tuỳ pipeline — thiếu thì `next` trả analyst chọn, cổng `field:<tên>`):
+  **Kiểm bằng:** `unit test` | `Gauge` — Sửa lỗi (bước tái hiện).
+  **Thư mục spike:** `docs/spikes/<yyyymmdd>-<slug>/` — Spike.
+  **File đích:** đường dẫn doc — Tài liệu, Thiết kế test.
+  **Lăng kính:** danh sách ID lăng kính (vd `tech-lead, qc-manager`) — Review.
+  **Khám phá:** `cùng phân tích` | `cùng bước 3` — Automation.
+  **Nguồn scenario:** `acceptance` | `test-scenarios` — Automation. -->
 
 ## 3. Góc nhìn người dùng
 Viết bằng ngôn ngữ của người dùng — họ làm gì, thấy gì, cần gì — chưa nói tới code. Người dùng là bất kỳ ai dùng output: khách hàng, nhân viên vận hành, dev gọi API, QA chạy test, người đọc tài liệu.
@@ -99,7 +106,7 @@ Cột Nhu cầu: U-id mà yêu cầu này đáp ứng; yêu cầu thuần kỹ t
 - Chỗ code hiện tại mâu thuẫn với yêu cầu (ghi thêm vào mục 9 nếu cần PO/user quyết):
 
 ### 6.4 Độ phù hợp kiến trúc
-Agent `solution-architect` đánh giá **kiến trúc tổng thể** (không chỉ chỗ sửa) có chứa được thay đổi này và hướng mở rộng đã biết (roadmap, mục 8 "Không đạt được lần này") không. **Không nhồi thay đổi vào kiến trúc thiếu ổn định**: còn tiêu chí `Một phần`/`Không` thì Kết luận không được là `Phù hợp` — script kiểm. Bắt buộc với Pipeline Feature/Refactor; pipeline khác được ghi `Không áp dụng — <lý do>`.
+Agent `analyst` đánh giá **kiến trúc tổng thể** (mục này; lăng kính `solution-architect` review độc lập qua `reviewer`) (không chỉ chỗ sửa) có chứa được thay đổi này và hướng mở rộng đã biết (roadmap, mục 8 "Không đạt được lần này") không. **Không nhồi thay đổi vào kiến trúc thiếu ổn định**: còn tiêu chí `Một phần`/`Không` thì Kết luận không được là `Phù hợp` — script kiểm. Bắt buộc với Pipeline Feature/Refactor; pipeline khác được ghi `Không áp dụng — <lý do>`.
 
 | Tiêu chí | Hiện trạng (bằng chứng từ code) | Đáp ứng | Căn cứ |
 |---|---|---|---|
@@ -112,7 +119,7 @@ Agent `solution-architect` đánh giá **kiến trúc tổng thể** (không ch�
 
 - **Kết luận:** Phù hợp <!-- Phù hợp | Cần điều chỉnh | Cần thiết kế lại -->
 - **Điều chỉnh:** <!-- bắt buộc khi Cần điều chỉnh: ADR `docs/adr/<số>-<tên>.md` + task điều chỉnh T<n> đứng ĐẦU bảng Tổng quan (sửa nền trước, xây tính năng sau); user duyệt ở checkpoint -->
-- **Feature tiền đề:** <!-- bắt buộc khi Cần thiết kế lại: slug feature refactor (pipeline Refactor) phải hoàn thành trước; feature này chờ — planner ghi phụ thuộc vào docs/work-plan.md -->
+- **Feature tiền đề:** <!-- bắt buộc khi Cần thiết kế lại: slug feature refactor (pipeline Refactor) phải hoàn thành trước; feature này chờ — analyst (kế hoạch tổng) ghi phụ thuộc vào docs/work-plan.md -->
 
 ## 7. Ảnh hưởng kỹ thuật
 

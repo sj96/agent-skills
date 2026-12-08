@@ -7,6 +7,53 @@ Phiên bản hiện tại nằm ở `skills/sj96-workflow-setup/VERSION` — m�
 Chỉ khi user yêu cầu release mới lên `1.0.0`; sau đó theo SemVer (sửa lỗi → patch, thêm tính năng tương thích → minor, phá tương thích → major).
 Mỗi mục ghi **Added** (tạo), **Changed** (sửa), **Removed** (xoá), kèm lý do (yêu cầu của user hoặc lesson).
 
+## [0.0.7] — 2026-12-08
+
+### Added
+- **Agent `qc-engineer`** — gộp vai thiết kế test + automation Gauge; file nguồn `agents/qc-engineer.md` + bản sinh 4 công cụ.
+
+### Changed
+- **`pipeline-check lint --scope task|full`** — mặc định `task` bỏ `lint.conformance`; lượt cuối verifier / bảo trì repo dùng `--scope full`.
+- **Bộ agent làm việc 6 → 5** — `analyst`, `implementer`, `qc-engineer`, `verifier`, `reviewer`; `flow.conf`, `scope.conf`, `orchestration.md`, pipelines/steps/templates, `pipeline-check` (enum Agent, waves, next).
+- **Conformance / setup** — fixture nâng cấp 15→**5** agent; `guard-scope.test.sh`, `process-pipelines.sh`; expert-review/housekeeping/test-design trỏ `qc-engineer`; bước `lint_task` xác nhận `--scope task` không chạy conformance.
+
+### Removed
+- **Agent `test-designer`, `automation-engineer`** — nguồn, generated, và giao việc ma trận (setup in `removed agent …` khi nâng cấp).
+
+Nguồn: feature W6 `docs/features/qc-agent` (user đồng ý + freeze 2026-12-08).
+
+## [0.0.6] — 2026-12-07
+
+### Added
+- **`verify --stage plan`** — khi ≥4 task `implementer`/`automation-engineer` chưa `done`, bắt buộc mục `## Đợt triển khai (waves)` trong `tasks.md` (so N đợt với `waves` nếu mọi task còn `todo`); `Test-WavesSnapshot` (ps1).
+- **Conformance** — bước `plan_waves_snap` (thiếu/sai snapshot → FAIL).
+- **Orchestration** — mẫu giao batch `implementer` sau freeze; tech-lead T4 đối chiếu snapshot.
+
+### Changed
+- **Template `task-breakdown.md`**, **`steps/5-break-task.md`**, **`reference/pipeline-check.md`** — hướng dẫn waves và snapshot.
+- **Lượt implementer** — bước 5, orchestration, tech-lead T1/T4, `implementer.md`: task ∥ ~1 file, tách sh/ps1, conformance ngoài Done khi.
+- **1 implementer = 1 việc nhỏ; tối ưu = nhiều implementer ∥** — orchestration §Song song, template, `agents-sync` (generated implementer).
+- **`waves`** — dòng `BATCH: <n> implementer`; orchestration checklist “vì sao chỉ 1 implementer”; conformance expect `BATCH`.
+
+Nguồn: feature W5 `parallel-waves-planning` (user 2026-12-07).
+
+## [0.0.5] — 2026-12-07
+
+### Added
+- **`flow.conf`** — 24 pipeline, lệnh `pipeline-check next`, template `handoff.md`, `checkpoints.md`; field mục 2 `analysis.md` cho cổng `field:`.
+- **Test** setup nâng cấp 15→6 agent và rollback trên HOME giả (TS-03…TS-07).
+
+### Changed
+- **Gộp 15 → 6 agent thực thi** (`analyst`, `test-designer`, `implementer`, `automation-engineer`, `verifier`, `reviewer`); review giữ 6 ID lăng kính (playbook `roles/<ID>.md`).
+- **`orchestration.md`**, 15 `pipelines/*.md`, skill agent, `scope.conf`, `pipeline-check` — điều phối theo `next`, ma trận khớp `flow.conf`.
+
+### Removed
+- **9 agent nguồn** (`planner`, `technical-consultant`, `doc-writer`, `housekeeper`, `ui-ux-engineer`, `solution-architect`, `tech-lead`, `qc-manager`, `security-auditor`) và bản sinh `generated/` tương ứng.
+
+**Cần làm sau khi cập nhật:** chạy lại `sj96-workflow-setup` (`setup.sh` / `setup.ps1`) trên mỗi công cụ; cập nhật dòng **Agent** trong `AGENTS.md` của project nếu còn liệt kê 15 vai cũ.
+
+Nguồn: user feature W3 agent-consolidation (2026-12-01, 2026-12-02).
+
 ## [0.0.4] — 2026-12-01
 
 ### Changed

@@ -7,11 +7,30 @@
 <cây thư mục / module / interface chính của feature, theo `docs/conventions.md` mục "Đặt code mới ở đâu">
 
 ## Tổng quan
-| # | Task | Output chính | Scenario | Phụ thuộc | Kích thước | Trạng thái |
-|---|---|---|---|---|---|---|
-| T1 | | | TS-01 | — | S | todo |
+| # | Task | Output chính | Scenario | Phụ thuộc | Agent | Review code | Kích thước | Trạng thái |
+|---|---|---|---|---|---|---|---|---|
+| T1 | | | TS-01 | — | implementer | Không | S | todo |
 
-Trạng thái: `todo` · `doing` · `done` · `blocked (<lý do>)` (giá trị khác → `waves` FAIL) · Phụ thuộc: `T<n>` cách nhau bằng dấu phẩy, không có thì `—` (không viết dạng khoảng `T1–T3`) · Kích thước: `S` (≤ 2 file, ≤ ~150 dòng) · `M` (≤ 5 file) — lớn hơn phải tách.
+Trạng thái: `todo` · `doing` · `done` · `blocked (<lý do>)` (giá trị khác → `waves` FAIL) · Phụ thuộc: `T<n>` cách nhau bằng dấu phẩy, không có thì `—` (không viết dạng khoảng `T1–T3`) · Kích thước: `S` (≤ 2 file, ≤ ~150 dòng) · `M` (≤ 5 file) — lớn hơn phải tách. **Song song:** **1 implementer = 1 task = 1 việc nhỏ** (≈1 file Output); tăng tốc bằng **nhiều task + nhiều implementer** cùng `Giao ngay:` — `steps/5-break-task.md` (“Một implementer = một việc nhỏ”).
+
+Agent (người làm task, `analyst` điền): `implementer` · `qc-engineer` (Output là spec/automation) · `điều phối viên` (Output thuộc vùng không agent nào ghi: `locked`, `release`, `core`, `approval`…) — giá trị khác → `verify --stage plan` lỗi; thiếu cột → `next` suy theo vùng Output kèm WARN. Review code: `Có` khi task lớn có logic, hoặc chạm module lõi (script kiểm, hook, quyền, vùng `core`), hoặc xoá → `next` giao `reviewer` lăng kính `tech-lead` song song với `verifier`; còn lại `Không`.
+
+## Đợt triển khai (waves)
+
+> Chỉ `analyst` ghi **trước checkpoint 2** (sau khi bảng Tổng quan + Chi tiết task ổn). Cập nhật lại nếu đổi task, Output hoặc phụ thuộc sau phản hồi user. Bắt buộc khi ≥ **4** task `implementer`/`qc-engineer` còn `todo` (`verify --stage plan` đối chiếu với `pipeline-check waves`).
+
+**Snapshot:** <YYYY-MM-DD> · lệnh: `sh skills/sj96-work-pipeline/scripts/pipeline-check.sh waves docs/features/<slug>`
+
+**Tóm tắt:** <N> đợt · <M> task chưa xong · Giao ngay đợt 1: <T…, T…>
+
+| Đợt | Task (song song) | Agent | Ràng buộc file / ghi chú |
+|---|---|---|---|
+| 1 | <T2, T4> | implementer | không chung cột `Đường dẫn` trong Output |
+| 2 | <T3> | implementer | <vd: chung `src/x.ts` với T2 → waves đẩy sang đợt sau> |
+
+```text
+(dán nguyên văn output lệnh waves: Đợt 1: … / Giao ngay: … / dòng chung file nếu có)
+```
 
 ## Chi tiết task
 

@@ -1,7 +1,7 @@
 # Kế hoạch — <epic / mục tiêu> — Báo cáo
 
-<!-- Đặt tại docs/features/plan-<slug>/report.md (pipeline Lập kế hoạch). analyst chia hạng mục + ước lượng, planner sắp phụ thuộc,
-     viết báo cáo và cập nhật docs/work-plan.md. verify --stage report kiểm: đủ mục ## dưới đây (đúng chữ), không còn <...>;
+<!-- Đặt tại docs/features/plan-<slug>/report.md (pipeline Lập kế hoạch). analyst toàn bộ: hạng mục, ước lượng, phụ thuộc, rủi ro,
+     báo cáo và cập nhật docs/work-plan.md (brief có "kế hoạch tổng"). verify --stage report kiểm: đủ mục ## dưới đây (đúng chữ), không còn <...>;
      Ước lượng là bảng có cột Căn cứ không rỗng. Xoá comment này khi dùng. -->
 
 - **Nguồn:** <epic JIRA-100, roadmap Q1, mô tả của user ngày ...>

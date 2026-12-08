@@ -22,6 +22,6 @@ Hồ sơ: `docs/features/rm-<slug>/` — cùng bộ file, cùng `pipeline-check`
 
 Không làm: xoá thẳng khi lượng dùng còn > 0 mà chưa qua giai đoạn tắt bằng flag; xoá dữ liệu người dùng không có chính sách lưu trữ hoặc câu duyệt của user; tự quyết ngày tắt/xoá; gỡ tính năng mà không có đường thay thế và không báo người dùng.
 
-**Review và kế hoạch tổng:** `Pipeline: Gỡ tính năng`. Trước checkpoint: `solution-architect`, `tech-lead`, `qc-manager` (+ `ui-ux-engineer` khi đổi UI; + `technical-consultant` khi mức Cao) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
+**Review và kế hoạch tổng:** `Pipeline: Gỡ tính năng`. Trước checkpoint: `reviewer` · lăng kính `solution-architect`, `tech-lead`, `qc-manager` (+ `ui-ux-engineer` khi đổi UI; + `technical-consultant` khi mức Cao) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Gỡ tính năng của bảng "Giao việc theo pipeline".

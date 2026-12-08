@@ -14,14 +14,13 @@ Hồ sơ (loại B): `docs/features/req-<slug>/` — `analysis.md` **đầy đ�
 | # | Bước | Làm gì | Ai |
 |---|---|---|---|
 | 1 | Tiếp nhận | Nguồn (Jira, Figma, file, mô tả) + người đọc phân tích (mục 3: ai, quyết định gì) | điều phối viên |
-| 2 | Phân tích | `analysis.md` theo `steps/1-2-phan-tich.md` + phần ảnh hưởng của `steps/3-cau-truc-base.md`: người dùng 3.1–3.5 (quan sát thật), luồng, R gắn U, 6.0–6.3 từ code base, bảng ảnh hưởng, output đạt được | `analyst` ∥ `ui-ux-engineer` (khi đổi UI) ∥ `technical-consultant` (công nghệ mới) |
-| 3 | Kiến trúc | Mục 6.4 (Feature/Refactor bắt buộc; ở đây: bắt buộc khi yêu cầu chạm kiến trúc, còn lại `Không áp dụng — <lý do>`) | `solution-architect` |
-| 4 | Câu hỏi | Mục 12 → **checkpoint**: user trả lời (mỗi câu 2–4 phương án, khuyến nghị đứng đầu) | điều phối viên |
-| 5 | Cổng | `reviewer-done` ĐẠT (chuỗi mục tiêu → U → R → output, không giả định) → `verify --stage report` | `reviewer` |
-| 6 | Bàn giao | User quyết triển khai → `planner` thêm hạng mục Feature; `analysis.md` này là nguồn của bước 1 | `planner` |
+| 2 | Phân tích | `analysis.md` theo `steps/1-2-phan-tich.md` + phần ảnh hưởng/6.4 của `steps/3-cau-truc-base.md` (**một lượt**): người dùng 3.1–3.5 (quan sát thật), luồng, R gắn U, 6.0–6.4, bảng ảnh hưởng, output đạt được; quan sát UI¹ và so phương án² khi mục 2 yêu cầu | `analyst` |
+| 3 | Câu hỏi | Mục 12 → **checkpoint**: user trả lời (mỗi câu 2–4 phương án, khuyến nghị đứng đầu) | điều phối viên |
+| 4 | Cổng | `reviewer-done` ĐẠT (chuỗi mục tiêu → U → R → output, không giả định) → `verify --stage report` | `reviewer` |
+| 5 | Bàn giao | User quyết triển khai → `analyst` thêm hạng mục Feature vào `docs/work-plan.md`; `analysis.md` này là nguồn của bước 1 | `analyst` |
 
 Không làm: viết acceptance, tasks, code; ghi giả định chưa xác nhận; tự chọn thay user ở câu hỏi mở.
 
-**Review:** `reviewer-done`; khuyến nghị `solution-architect` khi 6.4 có kết luận khác `Phù hợp`. Hạng mục có trong `docs/work-plan.md`.
+**Review:** `reviewer-done`; khuyến nghị `reviewer` · lăng kính `solution-architect` khi 6.4 có kết luận khác `Phù hợp`. Hạng mục có trong `docs/work-plan.md`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Phân tích của bảng "Pipeline báo cáo (loại B)".

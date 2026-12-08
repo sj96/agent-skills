@@ -23,6 +23,6 @@ Hồ sơ: `docs/features/perf-<slug>/` — cùng bộ file, cùng `pipeline-chec
 
 Không làm: so số đo khác điều kiện (máy, dữ liệu, build); tắt kiểm tra/validation/log bắt buộc để nhanh hơn; cache không có invalidation; chạy test tải khi chưa có đồng ý, hoặc vào production; báo đạt từ một lần đo.
 
-**Review và kế hoạch tổng:** `Pipeline: Hiệu năng`. Trước checkpoint: `tech-lead`, `solution-architect`, `qc-manager` (+ `technical-consultant` khi công nghệ mới/mức Cao; + `ui-ux-engineer` khi đổi UI) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
+**Review và kế hoạch tổng:** `Pipeline: Hiệu năng`. Trước checkpoint: `reviewer` · lăng kính `tech-lead`, `solution-architect`, `qc-manager` (+ `technical-consultant` khi công nghệ mới/mức Cao; + `ui-ux-engineer` khi đổi UI) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Hiệu năng của bảng "Giao việc theo pipeline".

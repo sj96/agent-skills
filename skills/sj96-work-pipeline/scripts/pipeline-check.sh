@@ -11,11 +11,12 @@
 #   sh pipeline-check.sh fix     [--project <dir>] [--tail 30]     (chạy các lệnh fix.* — format, import)
 #   sh pipeline-check.sh run <nhóm> [--project <dir>]           (chạy các lệnh <nhóm>.* — vd: mutation, e2e)
 #   sh pipeline-check.sh steps   [--project <dir>] [--grep <từ>] [--unused]   (danh mục step + concept Gauge để dùng lại; --unused: không ai dùng)
-#   sh pipeline-check.sh lint    [--project <dir>] [--tail 30]
+#   sh pipeline-check.sh lint    [--project <dir>] [--scope task|full] [--tail 30]   (mặc định task — không conformance)
 #   sh pipeline-check.sh verify-tests <file> [--analysis <analysis.md>]   (tài liệu test scenario — skill sj96-test-design)
 #   sh pipeline-check.sh lessons <knowledge-dir>
 #   sh pipeline-check.sh waves <feature-dir>             (đợt task chạy song song được: phụ thuộc + file Output)
 #   sh pipeline-check.sh merge-changelog <feature-dir>   (gộp changelog/<task>.md vào changelog.md)
+#   sh pipeline-check.sh next <feature-dir> [<feature-dir>...]   (việc kế tiếp theo flow.conf — chỉ đọc; dòng NEXT, RESULT next:)
 # Chỉ in lỗi (và WARN), rồi 1 dòng RESULT. Exit 0 = pass, 1 = fail.
 
 set -u
@@ -141,6 +142,17 @@ function table(f, s, e,   i, j, n, c, started) {
         for (j = 1; j <= n; j++) TRc[TRn, j] = c[j]
     }
 }
+# Bảng đầu tiên trong [s, e) có cột bắt đầu bằng name (mục có nhiều bảng) → nạp như table(); không có → trả 0, bảng rỗng.
+function table_with(f, s, e, name,   i, prev, isrow, c) {
+    prev = 0
+    for (i = s; i < e; i++) {
+        split("", c); isrow = (cells(L[f, i], c) >= 0)
+        if (isrow && !prev) { table(f, i, e); if (col(name)) return 1 }
+        prev = isrow
+    }
+    THn = 0; TRn = 0; split("", TH)
+    return 0
+}
 function col(name,   j) {
     for (j = 1; j <= THn; j++) if (index(tolower(TH[j]), tolower(name)) == 1) return j
     return 0
@@ -198,6 +210,48 @@ function glob2re(g,   i, c, re) {
 }
 '
 
+# checkpoints.md — checkpoint giữa chừng (R32): chỉ điều phối viên ghi; verify kiểm khi file có mặt.
+CHECKPOINTS='
+function load_flow_gates(pipe,   f, line, n, c, i, g, k, p, gt) {
+    split("chay-that build dang changelog-project don release", coords, " ")
+    for (i = 1; coords[i] != ""; i++) ALLOW[coords[i]] = 1
+    f = ENVIRON["FLOWCONF"]; if (f == "") return
+    while ((getline line < f) > 0) {
+        sub(/\r$/, "", line); if (line == "" || substr(line, 1, 1) == "#" || !index(line, "|")) continue
+        n = split(line, c, "|"); if (n != 11) continue
+        p = trim(c[1]); if (p != pipe) continue
+        for (i = 6; i <= 7; i++) {
+            g = trim(c[i]); if (g == "" || g == "-") continue
+            m = split(g, gs, ",")
+            for (k = 1; k <= m; k++) {
+                gt = trim(gs[k])
+                if (index(gt, "checkpoint:") == 1) ALLOW[substr(gt, 12)] = 1
+                else if (gt == "chay-that" || gt == "build" || gt == "dang" || gt == "changelog-project" || gt == "don" || gt == "release") ALLOW[gt] = 1
+            }
+        }
+    }
+    close(f)
+}
+function check_checkpoints(   name, cc, rc, dc, gc, ck, res, dt, pipe) {
+    if (ENVIRON["F_CP"] == "") return
+    name = "checkpoints.md"; load("cp", ENVIRON["F_CP"]); pipe = ENVIRON["PIPE"]
+    table("cp", 1, N["cp"] + 1)
+    cc = col("Checkpoint"); rc = col("Kết quả"); dc = col("Ngày"); gc = col("Ghi chú")
+    if (!THn) { E(name, 0, "thiếu bảng (Checkpoint | Kết quả | Ngày | Ghi chú)"); return }
+    if (!cc || !rc || !dc || !gc) { E(name, 0, "bảng thiếu cột Checkpoint, Kết quả, Ngày hoặc Ghi chú"); return }
+    load_flow_gates(pipe)
+    for (k = 1; k <= TRn; k++) {
+        if (row_empty(k)) continue
+        ck = cell(k, cc); res = cell(k, rc); dt = cell(k, dc)
+        if (res != "user duyệt" && res != "user không duyệt" && res != "điều phối viên xong")
+            E(name, TRl[k], "Kết quả \047" res "\047 không hợp lệ (user duyệt | user không duyệt | điều phối viên xong)")
+        if (dt !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/)
+            E(name, TRl[k], "Ngày \047" dt "\047 không hợp lệ (yyyy-mm-dd)")
+        if (ck == "" || !(ck in ALLOW)) E(name, TRl[k], "Checkpoint \047" ck "\047 không hợp lệ cho Pipeline " pipe)
+    }
+}
+'
+
 # ---------- analysis.md, acceptance.md, tasks.md ----------
 DOCS='
 BEGIN {
@@ -217,6 +271,7 @@ BEGIN {
     check_impact()
     check_arch_tasks()
     if (stage == "done" && LOADED["l"]) check_changelog()
+    if (ENVIRON["F_CP"] != "") check_checkpoints()
 }
 # Task điều chỉnh kiến trúc (mục 6.4 "Cần điều chỉnh") phải có thật và đứng trước mọi task khác trong bảng Tổng quan:
 # sửa nền trước, xây tính năng sau — không nhồi tính năng vào kiến trúc chưa đáp ứng.
@@ -399,7 +454,7 @@ function check_system_impact(slug,   sec, ac, lc, ec, k, j, n, asp, lv, a, known
         else if (PIPE == "Nâng cấp" || PIPE == "Migration" || PIPE == "Hạ tầng" || PIPE == "Gỡ tính năng" || PIPE == "Sửa dữ liệu") E("analysis.md", 0, "thiếu mục \047### Mức độ ảnh hưởng hệ thống\047 (bắt buộc cho Pipeline " PIPE ")")
         return
     }
-    sec = SS; table("a", SS, SE); ac = col("Khía cạnh"); lc = col("Mức"); ec = col("Căn cứ"); max = 0
+    sec = SS; table_with("a", SS, SE, "Khía cạnh"); ac = col("Khía cạnh"); lc = col("Mức"); ec = col("Căn cứ"); max = 0
     for (k = 1; k <= TRn; k++) {
         a = cell(k, ac); known = ""
         for (j = 1; j <= n; j++) if (index(a, asp[j]) == 1) { known = asp[j]; break }
@@ -547,7 +602,7 @@ function pipe_lists() {
     PIPES_B = "Sự cố|Release|Phân tích|Review|Kiểm thử|Audit bảo mật|Lập kế hoạch"
     PIPES = "Feature|Sửa lỗi|Refactor|Tài liệu|Thiết kế test|Automation|Spike|Dọn dẹp|Nâng cấp|Migration|Hạ tầng|Gỡ tính năng|Hiệu năng|Sửa dữ liệu|UI từ thiết kế|Thiết kế UI/UX|" PIPES_B
     PIPELIST = PIPES; gsub(/\|/, " | ", PIPELIST)
-    PFX = "bug-=Sửa lỗi|refactor-=Refactor|dep-=Nâng cấp|mig-=Migration|ops-=Hạ tầng|rm-=Gỡ tính năng|perf-=Hiệu năng|data-=Sửa dữ liệu|ui-=UI từ thiết kế|ux-=Thiết kế UI/UX|inc-=Sự cố|rel-=Release|req-=Phân tích|rv-=Review|run-=Kiểm thử|sec-=Audit bảo mật|plan-=Lập kế hoạch"
+    PFX = "bug-=Sửa lỗi|refactor-=Refactor|dep-=Nâng cấp|mig-=Migration|ops-=Hạ tầng|rm-=Gỡ tính năng|perf-=Hiệu năng|data-=Sửa dữ liệu|ui-=UI từ thiết kế|ux-=Thiết kế UI/UX|doc-=Tài liệu|auto-=Automation|housekeeping-=Dọn dẹp|test-=Thiết kế test|inc-=Sự cố|rel-=Release|req-=Phân tích|rv-=Review|run-=Kiểm thử|sec-=Audit bảo mật|plan-=Lập kế hoạch"
 }
 # Mục 2: loại việc (pipeline) và hai cờ quyết định chuyên gia nào phải review kế hoạch.
 # Việc loại B (verify --stage report, trừ Phân tích): chỉ bắt buộc Pipeline; Tính năng có thì phải là slug.
@@ -581,6 +636,21 @@ function check_scope_fields(   sec, ok, n, a, j, slug, np, pp, k, pre, pv, hit, 
     if (FEAT == "") { if (!light) E("analysis.md", sec, "mục 2 thiếu \047Tính năng\047 (slug tính năng = thư mục spec = tag; Feature: trùng slug hồ sơ)") }
     else if (FEAT !~ /^[a-z0-9]+(-[a-z0-9]+)*$/) E("analysis.md", sec, "Tính năng \047" FEAT "\047 phải là slug [a-z0-9-]")
     else if (PIPE == "Feature" && FEAT != ENVIRON["SLUG"]) E("analysis.md", sec, "Pipeline Feature: Tính năng \047" FEAT "\047 phải trùng slug hồ sơ \047" ENVIRON["SLUG"] "\047")
+    # Field lựa chọn mục 2 (R31): kiểm giá trị khi có, không bắt buộc khi thiếu.
+    v = optval(field("a", sec, SE, "Kiểm bằng")); if (v != "" && v != "unit test" && v != "Gauge") E("analysis.md", sec, "field \047Kiểm bằng\047 giá trị \047" v "\047 không hợp lệ (unit test | Gauge)")
+    v = optval(field("a", sec, SE, "Khám phá")); if (v != "" && v != "cùng phân tích" && v != "cùng bước 3") E("analysis.md", sec, "field \047Khám phá\047 giá trị \047" v "\047 không hợp lệ (cùng phân tích | cùng bước 3)")
+    v = optval(field("a", sec, SE, "Nguồn scenario")); if (v != "" && v != "acceptance" && v != "test-scenarios") E("analysis.md", sec, "field \047Nguồn scenario\047 giá trị \047" v "\047 không hợp lệ (acceptance | test-scenarios)")
+    v = optval(field("a", sec, SE, "Thư mục spike")); if (v != "" && v !~ /^docs\/spikes\/[0-9]{8}-[a-z0-9-]+\/$/) E("analysis.md", sec, "field \047Thư mục spike\047 giá trị \047" v "\047 không hợp lệ (docs/spikes/<yyyymmdd>-<slug>/)")
+    v = optval(field("a", sec, SE, "Lăng kính")); if (v != "") {
+        n = split(v, lx, /[ \t]*,[ \t]*/); ok = 0
+        for (j = 1; j <= n; j++) {
+            id = trim(lx[j]); if (id == "") continue
+            if (id != "solution-architect" && id != "technical-consultant" && id != "ui-ux-engineer" && id != "tech-lead" && id != "qc-manager" && id != "security-auditor") {
+                E("analysis.md", sec, "field \047Lăng kính\047 giá trị \047" id "\047 không hợp lệ (ID lăng kính)")
+            } else ok = 1
+        }
+        if (!ok) E("analysis.md", sec, "field \047Lăng kính\047 trống sau khi bỏ khoảng trắng")
+    }
 }
 # 6.4 Độ phù hợp kiến trúc: kiến trúc tổng thể có chứa được thay đổi (và mở rộng sau này) không — không nhồi thay đổi
 # vào kiến trúc thiếu ổn định. Chưa đáp ứng → điều chỉnh trước (ADR + task đứng đầu) hoặc thiết kế lại (feature tiền đề).
@@ -803,13 +873,16 @@ function check_task_details(   i, j, k, tid, end, heads, order, nh, nf, fs, titl
         if (!box) E("tasks.md", i, tid " \047Done khi\047 cần checklist \047- [ ] ...\047")
     }
 }
-function check_tasks(   sec, sc, st, sz, k, v, id, c0, size, assigned, n, out, j, res, ev, seen, all) {
+function check_tasks(   sec, sc, st, sz, ag, rc, k, v, id, c0, size, assigned, n, out, j, res, ev, seen, all) {
     if (!section("t", "Tổng quan", 2)) { E("tasks.md", 0, "thiếu mục \047## Tổng quan\047"); return }
     sec = SS; table("t", SS, SE)
-    sc = col("Scenario"); st = col("Trạng thái"); sz = col("Kích thước")
+    sc = col("Scenario"); st = col("Trạng thái"); sz = col("Kích thước"); ag = col("Agent"); rc = col("Review code")
     if (!sc) { E("tasks.md", sec, "bảng Tổng quan thiếu cột \047Scenario\047"); return }
     for (k = 1; k <= TRn; k++) {
         c0 = TRc[k, 1]
+        # Cột tuỳ chọn (R24, R30): kiểm giá trị khi bảng có cột; thiếu cột (hồ sơ cũ) không lỗi.
+        v = cell(k, ag); if (ag && v != "implementer" && v != "qc-engineer" && v != "điều phối viên") E("tasks.md", TRl[k], c0 " cột Agent \047" v "\047 không hợp lệ (implementer | qc-engineer | điều phối viên)")
+        v = cell(k, rc); if (rc && v != "Có" && v != "Không") E("tasks.md", TRl[k], c0 " cột Review code \047" v "\047 không hợp lệ (Có | Không)")
         if (c0 ~ /^T[0-9]+$/) { TASK[c0] = 1; if (!(c0 in TORD)) TORD[c0] = ++NTORD }
         v = cell(k, sc)
         while (match(v, /TS-[0-9]+/)) {
@@ -841,18 +914,97 @@ function check_tasks(   sec, sc, st, sz, k, v, id, c0, size, assigned, n, out, j
 }
 '
 
+# Snapshot waves trong tasks.md (≥ 4 task implementer/qc-engineer chưa xong): verify --stage plan.
+WAVES_SNAP_COUNT='
+function exec_pending(   sec, ag, st, k, v, n) {
+    if (!section("t", "Tổng quan", 2)) return 0
+    table("t", SS, SE); ag = col("Agent"); st = col("Trạng thái")
+    n = 0
+    for (k = 1; k <= TRn; k++) {
+        v = cell(k, ag); if (v != "implementer" && v != "qc-engineer") continue
+        v = tolower(cell(k, st)); if (v == "done") continue
+        n++
+    }
+    return n
+}
+BEGIN { load("t", ENVIRON["F_T"]); print exec_pending() + 0 }
+'
+
+check_waves_snapshot() {  # $1 = feature dir
+    [ -f "$1/tasks.md" ] || return 0
+  vp=$(pipe_of "$1"); [ -z "$vp" ] && vp=$(slug_pipe "$(basename "$(cd "$1" && pwd)")")
+  is_work_pipe "$vp" || return 0
+  need=$(F_T="$1/tasks.md" awk "$AWKLIB
+$WAVES_SNAP_COUNT")
+  [ -n "$need" ] && [ "$need" -ge 4 ] 2>/dev/null || return 0
+  tm="$1/tasks.md"
+  if ! awk 'BEGIN { b=0 }
+      /^##[ \t]+Đợt triển khai/ { b=1; exit }
+      END { exit !b }' "$tm"; then
+    err tasks.md 0 "thiếu mục '## Đợt triển khai (waves)' — analyst chạy waves và ghi snapshot (≥ $need task implementer/qc-engineer)"
+    return
+  fi
+  sn=$(awk '/\*\*Tóm tắt:\*\*/ { if (match($0, /[0-9]+/)) { print substr($0, RSTART, RLENGTH); exit } }' "$tm")
+  if [ -z "$sn" ] || ! echo "$sn" | grep -q '^[0-9][0-9]*$'; then
+    err tasks.md 0 "mục 'Đợt triển khai (waves)' thiếu '**Tóm tắt:** <N> đợt' (N phải khớp pipeline-check waves)"
+    return
+  fi
+  if ! awk 'BEGIN { t=0 }
+    /^\|[ \t]*Đợt[ \t]*\|/ { t=1; exit }
+    END { exit !t }' "$tm"; then
+    err tasks.md 0 "mục 'Đợt triển khai (waves)' thiếu bảng tóm tắt (cột 'Đợt')"
+    return
+  fi
+  if ! grep -q '^```text' "$tm"; then
+    err tasks.md 0 "mục 'Đợt triển khai (waves)' thiếu khối '\`\`\`text' dán output lệnh waves"
+    return
+  fi
+  alltodo=$(F_T="$tm" awk "$AWKLIB
+BEGIN {
+    load(\"t\", ENVIRON[\"F_T\"]); a = 1
+    if (!section(\"t\", \"Tổng quan\", 2)) { print 0; exit }
+    table(\"t\", SS, SE); st = col(\"Trạng thái\")
+    for (k = 1; k <= TRn; k++) {
+        id = TRc[k, 1]; if (id !~ /^T[0-9]+$/) continue
+        if (tolower(cell(k, st)) != \"todo\") a = 0
+    }
+    print a + 0
+}")
+  [ "$alltodo" = 1 ] || return 0
+  : > "$TMP/wsnap"
+  F_T="$tm" awk "$AWKLIB
+$WAVES" >> "$TMP/wsnap" 2>/dev/null
+  if grep -q '^ERR ' "$TMP/wsnap"; then
+    grep '^ERR ' "$TMP/wsnap" | while IFS="$(printf '\t')" read -r f msg; do err "${f#ERR }" 0 "$msg"; done
+    return
+  fi
+  live=$(grep '^SUM ' "$TMP/wsnap" | cut -c5- | cut -f1)
+  if [ -z "$live" ]; then
+    err tasks.md 0 "pipeline-check waves không tính được SUM — sửa tasks.md (phụ thuộc, trạng thái, Output)"
+    return
+  fi
+  if [ "$sn" != "$live" ]; then
+    err tasks.md 0 "waves snapshot '**Tóm tắt:** $sn đợt' không khớp waves hiện tại ($live đợt) — chạy lại waves và cập nhật mục 'Đợt triển khai'"
+  fi
+}
+
 check_docs() {  # $1 = feature dir, $2 = stage
-    F_A=""; F_C=""; F_T=""; F_L=""
+    F_A=""; F_C=""; F_T=""; F_L=""; F_CP=""
     pairs="analysis.md:F_A acceptance.md:F_C tasks.md:F_T"
     [ "$2" = done ] && pairs="$pairs changelog.md:F_L"
     for pair in $pairs; do
         f=${pair%%:*}; v=${pair##*:}
         if [ -f "$1/$f" ]; then eval "$v=\"\$1/\$f\""; else err "$f" 0 "không tồn tại"; fi
     done
+    [ -f "$1/checkpoints.md" ] && F_CP="$1/checkpoints.md"
     : > "$TMP/gauge"; : > "$TMP/changed"; : > "$TMP/reviews"
     root=$(find_project "$1")
-    F_A=$F_A F_C=$F_C F_T=$F_T F_L=$F_L STAGE=$2 SLUG=$(basename "$(cd "$1" && pwd)") ROOT=$root FSCI=$(fs_ci "$root") GOUT="$TMP/gauge" COUT="$TMP/changed" ROUT="$TMP/reviews" awk "$AWKLIB
+    nxf="$NXFLOW"; [ -f "$1/flow.conf" ] && nxf="$1/flow.conf"
+    vp=$(pipe_of "$1"); [ -z "$vp" ] && vp=$(slug_pipe "$(basename "$(cd "$1" && pwd)")")
+    F_A=$F_A F_C=$F_C F_T=$F_T F_L=$F_L F_CP=$F_CP FLOWCONF=$nxf PIPE=$vp STAGE=$2 SLUG=$(basename "$(cd "$1" && pwd)") ROOT=$root FSCI=$(fs_ci "$root") GOUT="$TMP/gauge" COUT="$TMP/changed" ROUT="$TMP/reviews" awk "$AWKLIB
+$CHECKPOINTS
 $DOCS" >> "$TMP/errs"
+    [ "$2" = plan ] && check_waves_snapshot "$1"
 }
 
 # ---------- cổng review + kế hoạch tổng ----------
@@ -886,10 +1038,10 @@ review_file() {  # $1 = feature, $2 = vai, $3 = vì sao bắt buộc
 $REVIEW" >> "$TMP/errs"
 }
 
-check_workplan() {  # $1 = feature. Kế hoạch tổng (agent planner): mọi việc đang làm có hạng mục trong docs/work-plan.md.
+check_workplan() {  # $1 = feature. Kế hoạch tổng (agent analyst): mọi việc đang làm có hạng mục trong docs/work-plan.md.
     root=$(find_project "$1"); slug=$(basename "$(cd "$1" && pwd)")
     [ -n "$root" ] || return 0
-    if [ ! -f "$root/docs/work-plan.md" ]; then err docs/work-plan.md 0 "không có kế hoạch tổng — agent planner lập theo templates/work-plan.md trước checkpoint"
+    if [ ! -f "$root/docs/work-plan.md" ]; then err docs/work-plan.md 0 "không có kế hoạch tổng — agent analyst lập theo templates/work-plan.md trước checkpoint"
     # Dòng bảng (có thể thụt bằng space/tab) chứa nguyên slug: hai bên không phải [a-z0-9-] (so-du-v2 không thoả so-du).
     elif ! SLUG=$slug awk '{ sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }
         /^[ \t]*\|/ { s = $0; k = ENVIRON["SLUG"]; p = 0
@@ -898,7 +1050,7 @@ check_workplan() {  # $1 = feature. Kế hoạch tổng (agent planner): mọi v
                 if (b !~ /[a-z0-9-]/ && c !~ /[a-z0-9-]/) { f = 1; exit }
                 p = a
             } }
-        END { exit !f }' "$root/docs/work-plan.md"; then err docs/work-plan.md 0 "chưa có hạng mục cho $slug — agent planner cập nhật"; fi
+        END { exit !f }' "$root/docs/work-plan.md"; then err docs/work-plan.md 0 "chưa có hạng mục cho $slug — agent analyst cập nhật"; fi
 }
 
 check_gates() {  # $1 = feature, $2 = stage
@@ -909,7 +1061,15 @@ check_gates() {  # $1 = feature, $2 = stage
         review_file "$1" reviewer-plan "cổng kế hoạch, bắt buộc"
         rp="$1/reviews/reviewer-plan.md"
         if [ -f "$rp" ]; then
+            # Đã freeze và acceptance còn đúng hash: freeze chỉ chạy khi kiểm này PASS, freeze tự ghi lại acceptance.md
+            # (DRAFT → FROZEN) và tasks.md đổi theo tiến độ triển khai → verify không so thời gian nữa (B: FAIL giả sau
+            # freeze). Lệnh freeze (GATES_STRICT=1) chỉ bỏ acceptance.md: đóng băng lại không bỏ qua kế hoạch sửa sau review.
+            gfz="$1/freeze.ini"; gx=""
+            if [ -f "$gfz" ] && [ -f "$1/acceptance.md" ] && [ "$(ini "$gfz" has_current)" = 1 ] && [ "$(sha "$1/acceptance.md")" = "$(KEY=acceptance ini "$gfz" get)" ]; then
+                if [ "${GATES_STRICT:-}" = 1 ]; then gx=acceptance.md; else gx='*'; fi
+            fi
             { printf 'analysis.md\nacceptance.md\ntasks.md\n'; cut -f1 "$TMP/reviews" | sed 's|^\(..*\)$|reviews/\1.md|'; } | while IFS= read -r f; do
+                { [ "$gx" = '*' ] || [ "$f" = "$gx" ]; } && continue
                 [ -f "$1/$f" ] && [ "$1/$f" -nt "$rp" ] && err reviews/reviewer-plan.md 0 "cũ hơn $f — reviewer soát lại kế hoạch trên phiên bản cuối"
             done
         fi
@@ -922,6 +1082,92 @@ check_gates() {  # $1 = feature, $2 = stage
             done
         fi
     fi
+}
+
+# ---------- handoff + reviews/ lạ (R19, R19b, R22, BR-11…BR-13, BR-15) ----------
+AGENTS5="analyst implementer qc-engineer verifier reviewer"
+LENSES="solution-architect technical-consultant qc-manager tech-lead ui-ux-engineer security-auditor"
+# Một file handoff/<ID>.md (có mặt mới kiểm — thiếu handoff không lỗi, U4): ≤ 30 dòng, Agent:/Bước:, 4 mục, Agent: = chủ bước
+# theo flow.conf (task T<n>: cột Agent của tasks.md), Tạo bù: <1 trong 6 agent> <ngày>, Ghi hộ: điều phối viên <ngày> (host chặn).
+# Dòng trong comment HTML (ghi chú của template) bỏ qua.
+HANDOFF='
+function owners(   l, c, re, n, tc, ac, k, v, own) {
+    own = ""; NR0 = 0
+    while ((getline l < ENVIRON["ROWS"]) > 0) {
+        n = split(l, c, "\t"); if (c[1] != "R") continue
+        NR0++; if (c[10] == "-") continue
+        re = c[10]; gsub(/[.]/, "[.]", re); gsub(/T<n>/, "T[0-9]+", re)
+        if (("handoff/" ID ".md") !~ ("^" re "$")) continue
+        if (c[3] == "T<n>" && TAG != "") { v = TAG }
+        else v = c[4]
+        if (index("|" own "|", "|" v "|") == 0) own = own (own == "" ? "" : "|") v
+    }
+    close(ENVIRON["ROWS"]); return own
+}
+BEGIN {
+    f = ENVIRON["HF"]; name = ENVIRON["HN"]; ID = ENVIRON["HID"]; load("h", f)
+    if (N["h"] > 30) E(name, 0, N["h"] " dòng, vượt 30 dòng (handoff chỉ ghi quyết định, file đã ghi, điều agent sau cần biết, câu hỏi mở)")
+    TAG = ""
+    if (ENVIRON["F_T"] != "" && ID ~ /^T[0-9]+$/) {
+        load("t", ENVIRON["F_T"])
+        if (section("t", "Tổng quan", 2)) { table("t", SS, SE); ac = col("Agent"); if (ac) for (k = 1; k <= TRn; k++) if (cell(k, 1) == ID) TAG = cell(k, ac) }
+    }
+    cm = 0; ag = "\001"; st = "\001"
+    for (i = 1; i <= N["h"]; i++) {
+        s = L["h", i]
+        if (cm) { if (!(p = index(s, "-->"))) continue; s = substr(s, p + 3); cm = 0 }
+        while ((p = index(s, "<!--"))) { q = index(substr(s, p + 4), "-->"); if (q) s = substr(s, 1, p - 1) substr(s, p + 4 + q + 2); else { s = substr(s, 1, p - 1); cm = 1 } }
+        t = trim(s)
+        if (t ~ /^Agent:/ && ag == "\001") { ag = trim(substr(t, 7)); continue }
+        if (t ~ /^Bước:/ && st == "\001") { st = trim(substr(t, length("Bước:") + 1)); continue }
+        if (t ~ /^Tạo bù:/) {
+            v = trim(substr(t, length("Tạo bù:") + 1)); split(v, w, " ")
+            if (!(v ~ /^[a-z-]+ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && index(" " ENVIRON["AGENTS5"] " ", " " w[1] " ")))
+                E(name, 0, "Tạo bù \047" v "\047 không hợp lệ — dạng \047Tạo bù: <agent> <yyyy-mm-dd>\047, agent là một trong " ENVIRON["AGENTS5"] " (R19b)")
+            continue
+        }
+        if (t ~ /^Ghi hộ:/) {
+            v = trim(substr(t, length("Ghi hộ:") + 1))
+            if (v !~ /^điều phối viên [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] \(host chặn\)$/)
+                E(name, 0, "dòng Ghi hộ \047" v "\047 sai dạng — phải là \047Ghi hộ: điều phối viên <yyyy-mm-dd> (host chặn)\047 (BR-15)")
+            continue
+        }
+        if (t == "## Quyết định") H1 = 1; else if (t == "## File đã ghi") H2 = 1; else if (t == "## Agent sau cần biết") H3 = 1; else if (t == "## Câu hỏi mở") H4 = 1
+    }
+    if (ag == "\001" || ag == "") E(name, 0, "thiếu dòng \047Agent:\047 (agent làm bước — templates/handoff.md)")
+    if (st == "\001" || st == "") E(name, 0, "thiếu dòng \047Bước:\047 (ID bước theo flow.conf)")
+    if (!H1) E(name, 0, "thiếu mục \047## Quyết định\047")
+    if (!H2) E(name, 0, "thiếu mục \047## File đã ghi\047")
+    if (!H3) E(name, 0, "thiếu mục \047## Agent sau cần biết\047")
+    if (!H4) E(name, 0, "thiếu mục \047## Câu hỏi mở\047")
+    if (ENVIRON["ROWS"] == "") exit
+    own = owners()
+    if (own == "") { if (NR0) E(name, 0, "không khớp bước nào của Pipeline " ENVIRON["PIPE"] " trong flow.conf (tên handoff = handoff/<ID bước>.md)"); exit }
+    if (ag != "\001" && ag != "" && index("|" own "|", "|" ag "|") == 0) { gsub(/\|/, " | ", own); E(name, 0, "Agent \047" ag "\047 không phải chủ bước (" own ")") }
+}
+'
+check_handoff() {  # $1 = feature — mọi handoff/*.md có mặt (R19, BR-12, BR-15, R19b)
+    [ -d "$1/handoff" ] || return 0
+    hp=$(pipe_of "$1"); hrows=""
+    if [ -n "$hp" ] && [ -f "$NXFLOW" ]; then P=$hp awk "$NXROWS" "$NXFLOW" > "$TMP/ho.rows"; hrows="$TMP/ho.rows"; fi
+    hft=""; [ -f "$1/tasks.md" ] && hft="$1/tasks.md"
+    for hf in "$1"/handoff/*.md; do
+        [ -f "$hf" ] || continue
+        hb=$(basename "$hf")
+        HF=$hf HN="handoff/$hb" HID=${hb%.md} ROWS=$hrows PIPE=$hp F_T=$hft AGENTS5=$AGENTS5 awk "$AWKLIB
+$HANDOFF" < /dev/null >> "$TMP/errs"
+    done
+}
+reviews_unknown() {  # $1 = feature → mỗi file lạ trong reviews/ một dòng (R22, BR-13): không phải <lăng kính>.md, reviewer-plan.md, reviewer-done.md
+    [ -d "$1/reviews" ] || return 0
+    for rf in "$1"/reviews/* "$1"/reviews/.[!.]*; do
+        [ -f "$rf" ] || continue
+        rb=$(basename "$rf"); rk=0
+        # So từng tên (không so chuỗi nối): tên có dấu cách như "qc-manager tech-lead.md" là file lạ (= ps1).
+        for rl in $LENSES reviewer-plan reviewer-done; do [ "$rb" = "$rl.md" ] && { rk=1; break; }; done
+        [ "$rk" = 1 ] && continue
+        printf 'reviews/%s: file lạ — reviews/ chỉ chứa <lăng kính>.md, reviewer-plan.md, reviewer-done.md (ghi output đúng đường dẫn của dòng NEXT)\n' "$rb"
+    done
 }
 
 # ---------- loại pipeline, chạy trên môi trường thật, báo cáo (loại B) ----------
@@ -983,6 +1229,8 @@ $DOCS" >> "$TMP/errs"
         done
     fi
     check_workplan "$1"
+    check_handoff "$1"
+    reviews_unknown "$1" >> "$TMP/warns"
 }
 
 # Concept (*.cpt dưới specs.dir) được spec dùng — trực tiếp hoặc qua concept khác. Step khớp heading concept theo dạng
@@ -1102,6 +1350,7 @@ run_cmds() {  # $1 = root, $2 = prefix, $3 = tail. Lệnh lỗi → 1 lỗi kèm
     # Khoá "<prefix><name>.pass = <chuỗi>": PASS khi output chứa chuỗi đó — cho công cụ có exit code không tin được.
     conf_cmds "$1" "$2" | while IFS="$(printf '\t')" read -r name cmd; do
         case $name in *.pass) continue ;; esac
+        [ "${lint_scope:-task}" = task ] && [ "$2" = lint. ] && [ "$name" = conformance ] && continue
         pass=$(conf_first "$1" "$2$name.pass")
         ( cd "$1" && sh -c "$cmd" ) > "$TMP/out" 2>&1
         code=$?
@@ -1266,7 +1515,8 @@ cmd_freeze() {  # $1 = feature, $2 = 1 nếu --lint-only, $3 = reason
         if [ "$(nerr)" -gt 0 ]; then echo "Không đóng băng lại: file đã đóng băng bị sửa."; finish; fi
     fi
     check_docs "$1" plan
-    check_gates "$1" plan
+    GATES_STRICT=1; check_gates "$1" plan; GATES_STRICT=
+    check_handoff "$1"
     if [ "$(nerr)" -gt 0 ]; then echo "Không đóng băng: acceptance/tasks chưa đạt."; finish; fi
     version=$(acc_version "$acc")
     if [ "$has_cur" != 1 ] && [ -n "$version" ] && ini "$fz" history_versions | grep -qx "$version"; then
@@ -1782,7 +2032,7 @@ cmd_steps() {  # $1 = project, $2 = grep, $3 = 1 nếu --unused — danh mục s
     exit 0
 }
 
-cmd_lint() {  # $1 = project, $2 = tail
+cmd_lint() {  # $1 = project, $2 = tail — lint_scope (task|full) đặt ở main
     root=$(find_project "$1")
     [ -n "$root" ] || { err docs/pipeline.conf 0 "không tìm thấy — chạy skill sj96-project-init"; finish; }
     list_paths "$root" > "$TMP/paths"
@@ -1909,7 +2159,7 @@ WAVES='
 # File của task: cột "Đường dẫn" của bảng trong mục "### T<n>" (bỏ backtick, bỏ ./ đầu); heading khác kết thúc mục task.
 function bad(m) { NBAD++; print "ERR tasks.md\t" m }
 BEGIN {
-    load("t", ENVIRON["F_T"])
+    load("t", ENVIRON["F_T"]); NKC = (ENVIRON["NXW"] != "") ? split(ENVIRON["NXKHI"], KC, "\n") : 0
     if (!section("t", "Tổng quan", 2)) { print "ERR tasks.md\tthiếu mục \047## Tổng quan\047"; exit }
     table("t", SS, SE); dc = col("Phụ thuộc"); sc = col("Trạng thái")
     if (!dc) bad("bảng Tổng quan thiếu cột \047Phụ thuộc\047")
@@ -1919,6 +2169,7 @@ BEGIN {
         id = TRc[k, 1]; if (id !~ /^T[0-9]+$/) continue
         if (id in ST) { bad("trùng ID " id " trong bảng Tổng quan"); continue }
         ORD[++NT] = id; raw = cell(k, sc); s = tolower(raw)
+        for (jk = 1; jk <= NKC; jk++) { ck = col(KC[jk]); CV[id, jk] = ck ? cell(k, ck) : "\001" }   # cột của <khi> (next)
         if (s ~ /^(todo|doing|done)$/ || s ~ /^blocked([ \t]*\(.*\))?$/) ST[id] = s
         else { ST[id] = "?"; bad(id " trạng thái \047" raw "\047 không hợp lệ (todo | doing | done | blocked (<lý do>))") }
         raw = cell(k, dc); DEP[id] = ""; okd = 1; nd = split(raw, d, /[ \t,;]+/)
@@ -1973,7 +2224,7 @@ BEGIN {
                 clash = ""
                 for (j = 1; j <= nf; j++) if (f[j] != "" && (f[j] in WF)) { clash = f[j]; break }
                 if (clash != "") { notes = notes "  " id ": chung file `" clash "` với " WF[clash] " → đợt sau\n"; continue }
-                now = now (w == 1 ? (now == "" ? "" : ", ") id : "")
+                now = now (w == 1 ? (now == "" ? "" : ", ") id : ""); if (w == 1) NOWS[id] = 1
             }
             for (j = 1; j <= nf; j++) if (f[j] != "" && !(f[j] in WF)) WF[f[j]] = id
             out = out (out == "" ? "" : ", ") id (p == 1 ? " (đang chạy)" : ""); INW[id] = 1; progress = 1
@@ -1994,7 +2245,17 @@ BEGIN {
         print "Đợt " w ": " out; printf "%s", notes
         for (id in INW) { DONE[id] = 1; delete PEND[id]; np-- }
     }
-    if (w > 0) print "Giao ngay: " (now != "" ? now : "— (chờ task đang chạy xong)")
+    if (w > 0) {
+        print "Giao ngay: " (now != "" ? now : "— (chờ task đang chạy xong)")
+        batch = 0; for (x in NOWS) batch++
+        if (batch > 0) print "BATCH: " batch " implementer — spawn song song; verifier sau từng handoff"
+    }
+    # next (NXW): mỗi task một dòng NXT \t id \t trạng thái \t giao ngay (1/0) \t phụ thuộc \t file Output (\037) \t ô cột <khi>...
+    if (ENVIRON["NXW"] != "") for (i = 1; i <= NT; i++) {
+        id = ORD[i]; fl = substr(FILES[id], 2); gsub(/\n/, "\037", fl); s = "NXT\t" id "\t" ST[id] "\t" ((id in NOWS) ? 1 : 0) "\t" trim(DEP[id]) "\t" fl
+        for (jk = 1; jk <= NKC; jk++) s = s "\t" CV[id, jk]
+        print s
+    }
     print "SUM " w "\t" NT - ndn
 }
 '
@@ -2069,11 +2330,588 @@ check_fragments() {  # $1 = feature — verify done: không còn changelog/<task
     return 0
 }
 
+# ---------- verify dùng lại (verify, next) ----------
+verify_run() {  # $1 = feature, $2 = plan|done — mọi kiểm của verify cho việc có triển khai; lỗi vào $TMP/errs, không ghi file
+    check_docs "$1" "$2"
+    check_gates "$1" "$2"
+    check_handoff "$1"
+    reviews_unknown "$1" >> "$TMP/warns"
+    [ "$2" = done ] || return 0
+    vp=$(pipe_of "$1")
+    case $vp in Migration|"Hạ tầng"|"Sửa dữ liệu") check_prodruns "$1" "$vp" ;; esac
+    check_fragments "$1"
+    check_gauge_report "$1"
+    check_freeze "$1"
+}
+slug_pipe() {  # $1 = slug → Pipeline suy từ tiền tố slug, rỗng nếu không suy được (next khi chưa có analysis.md — BR-9 dòng 1)
+    case $1 in
+        bug-*) echo "Sửa lỗi" ;; refactor-*) echo Refactor ;; dep-*) echo "Nâng cấp" ;; mig-*) echo Migration ;; ops-*) echo "Hạ tầng" ;;
+        rm-*) echo "Gỡ tính năng" ;; perf-*) echo "Hiệu năng" ;; data-*) echo "Sửa dữ liệu" ;; ui-*) echo "UI từ thiết kế" ;;
+        ux-*) echo "Thiết kế UI/UX" ;; doc-*) echo "Tài liệu" ;; inc-*) echo "Sự cố" ;; rel-*) echo Release ;; req-*) echo "Phân tích" ;; rv-*) echo Review ;;
+        run-*) echo "Kiểm thử" ;; sec-*) echo "Audit bảo mật" ;; plan-*) echo "Lập kế hoạch" ;;
+        housekeeping-*) echo "Dọn dẹp" ;; test-*) echo "Thiết kế test" ;; auto-*) echo Automation ;;
+    esac
+}
+
+# next:begin — lệnh next (BR-9, BR-10, BR-16, R15, R17): bộ máy duyệt các dòng của Pipeline trong flow.conf theo thứ tự.
+# Vùng này không nêu tên Pipeline nào (R29, TS-165): thứ tự, song song, người làm, cổng, kiểu "xong khi" là dữ liệu của
+# flow.conf; code chỉ giữ tập cổng của user/điều phối viên và tập kiểu kiểm. Chỉ đọc: không ghi file, không chạy lint/test.
+NXFLOW="$(cd "$(dirname "$0")/.." && pwd)/flow.conf"
+NXTAB=$(printf '\t')
+# Dòng của Pipeline P: "D\t<file pipeline>" (khai báo) và "R\t<nhóm>\t<ID>\t<người làm>\t<khi>\t<chờ>\t<sau>\t<output>\t
+# <template>\t<handoff>\t<xong khi>" (ô trống → "-").
+NXROWS='
+function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+{ if (NR == 1) sub(/^\357\273\277/, ""); t = trim($0) }
+t == "" || substr(t, 1, 1) == "#" { next }
+!index(t, "|") { k = index(t, "="); if (index(t, "pipeline.") == 1 && k && trim(substr(t, 10, k - 10)) == ENVIRON["P"]) print "D\t" trim(substr(t, k + 1)); next }
+{ if (split(t, c, "|") != 11 || trim(c[1]) != ENVIRON["P"]) next
+  s = "R"; for (i = 2; i <= 11; i++) { v = trim(c[i]); s = s "\t" (v == "" ? "-" : v) }; print s }
+'
+# Lỗi verify của một phần (PART): analysis (trừ câu hỏi mục 12 chưa trả lời), q (câu hỏi đó), impact (mục 6.4, 7 — trừ cột
+# Xử lý), acceptance, tasks (gồm cột Xử lý mục 7), other (reviews/, kế hoạch tổng...), pre (mọi lỗi trừ reviewer-done), all.
+NXPART='
+BEGIN {
+    load("a", ENVIRON["F_A"]); part = ENVIRON["PART"]
+    if (section("a", "6.4 Độ phù hợp kiến trúc", 3)) { s1 = SS; e1 = SE }
+    if (section("a", "7. Ảnh hưởng kỹ thuật", 2)) { s2 = SS; e2 = SE }
+    while ((getline l < ENVIRON["ERRS"]) > 0) {
+        f = l; sub(/:.*$/, "", f); ln = 0
+        if (match(l, /^[^:]*:[0-9]+: /)) { x = substr(l, length(f) + 2); ln = x + 0 }
+        if (f == "analysis.md") {
+            if (index(l, "câu hỏi mở chưa có trả lời của user")) k = "q"
+            else if (index(l, "cột Xử lý") || index(l, "không có trong tasks.md")) k = "tasks"
+            else if ((s1 && ln >= s1 && ln < e1) || (s2 && ln >= s2 && ln < e2) || (!ln && (index(l, "6.4") || index(l, "Mức độ ảnh hưởng") || index(l, "7. Ảnh hưởng")))) k = "impact"
+            else k = "analysis"
+        } else if (f == "acceptance.md") k = "acceptance"
+        else if (f == "tasks.md") k = "tasks"
+        else k = "other"
+        if (part == k || part == "all" || (part == "pre" && f != "reviews/reviewer-done.md")) print l
+    }
+}
+'
+# Phát hiện S1/S2 còn mở của một file review → "#\tmức\tđường dẫn ở cột Vị trí" (BR-9b(2)).
+NXFIND='
+BEGIN {
+    load("r", ENVIRON["RF"]); if (!section("r", "Phát hiện", 2)) exit
+    table("r", SS, SE); nc = col("#"); lc = col("Mức"); pc = col("Vị trí"); sc = col("Trạng thái")
+    for (k = 1; k <= TRn; k++) {
+        lv = cell(k, lc); st = cell(k, sc)
+        if (!(lv == "S1" && index(st, "Đã xử lý") != 1) && !(lv == "S2" && index(st, "Đã xử lý") != 1 && !(index(st, "Chấp nhận") == 1 && st ~ /user (yêu cầu|quyết định|đồng ý)/))) continue
+        v = cell(k, pc); gsub(/`/, "", v)
+        if (match(v, /[A-Za-z0-9_.\/-]+\.[A-Za-z0-9]+/)) v = substr(v, RSTART, RLENGTH)
+        n = cell(k, nc)
+        print (n == "" ? "?" : n) "\t" lv "\t" (v == "" ? "-" : v)
+    }
+}
+'
+# Dữ kiện nhỏ của hồ sơ (OP): cp1, q, high, khi (A=B), tasks (task chưa done, lọc A=B), gate (dòng cuối tên A có Kết quả B).
+NXFACT='
+BEGIN {
+    op = ENVIRON["OP"]; A = ENVIRON["A"]; B = ENVIRON["B"]
+    if (op == "cp1") {
+        load("a", ENVIRON["F_A"])
+        for (i = 1; i <= N["a"]; i++) if (index(L["a", i], "Trạng thái:")) { v = L["a", i]; print (index(v, "Đã xác nhận") || index(v, "Checkpoint 1 đã duyệt")) ? 1 : 0; exit }
+        print 0; exit
+    }
+    if (op == "q") {
+        load("a", ENVIRON["F_A"]); n = 0
+        if (section("a", "12. Câu hỏi mở", 2)) { table("a", SS, SE); qc = col("Câu hỏi"); ac = col("Trả lời")
+            for (k = 1; k <= TRn; k++) if (cell(k, qc) != "" && cell(k, ac) == "") n++ }
+        print n; exit
+    }
+    if (op == "high") {
+        load("a", ENVIRON["F_A"]); v = ""
+        if (section("a", "Mức độ ảnh hưởng hệ thống", 3)) v = optval(field("a", SS, SE, "Mức tổng"))
+        print (v == "Cao" || v == "Nghiêm trọng") ? 1 : 0; exit
+    }
+    if (op == "khi") {
+        load("a", ENVIRON["F_A"]); v = field("a", 1, N["a"] + 1, A)
+        if (v != "\001") { print (optval(v) == B) ? 1 : 0; exit }
+        load("t", ENVIRON["F_T"])
+        if (section("t", "Tổng quan", 2)) { table("t", SS, SE); c = col(A); if (c) for (k = 1; k <= TRn; k++) if (cell(k, c) == B) { print 1; exit } }
+        print 0; exit
+    }
+    if (op == "tasks") {
+        load("t", ENVIRON["F_T"]); s = ""
+        if (section("t", "Tổng quan", 2)) {
+            table("t", SS, SE); sc = col("Trạng thái"); c = (A != "") ? col(A) : 0
+            for (k = 1; k <= TRn; k++) {
+                id = cell(k, 1); if (id !~ /^T[0-9]+$/ || (c && cell(k, c) != B)) continue
+                if (tolower(cell(k, sc)) != "done") s = s (s == "" ? "" : ", ") id
+            }
+        }
+        print s; exit
+    }
+    if (op == "gate") {
+        load("c", ENVIRON["F_C"]); r = ""
+        for (i = 1; i <= N["c"]; i++) { split("", x); if (cells(L["c", i], x) >= 2 && x[1] == A) r = x[2] }
+        print (r == B) ? 1 : 0; exit
+    }
+}
+'
+nx_fact() { OP=$1 A=${2:-} B=${3:-} F_A="$NXD/analysis.md" F_T="$NXD/tasks.md" F_C="$NXD/checkpoints.md" awk "$AWKLIB
+$NXFACT" < /dev/null; }
+nx_flowconf() { [ -f "$NXD/flow.conf" ] && printf '%s' "$NXD/flow.conf" || printf '%s' "$NXFLOW"; }
+nx_field_ok() {  # $1 = tên field mục 2 → 0 có giá trị
+    F_A="$NXD/analysis.md" FIELD=$1 awk "$AWKLIB
+BEGIN {
+    load(\"a\", ENVIRON[\"F_A\"])
+    if (!section(\"a\", \"2. Phạm vi\", 2)) { print 0; exit }
+    v = field(\"a\", SS, SE, ENVIRON[\"FIELD\"]); print (optval(v) != \"\") ? 1 : 0
+}" < /dev/null
+}
+nx_prodruns_ok() {  # prod-runs.md hợp lệ (không lỗi kiểm)
+    [ -f "$NXD/prod-runs.md" ] || return 1
+    : > "$TMP/nx.pr"
+    PF="$NXD/prod-runs.md" awk "$AWKLIB
+$PRODRUNS" < /dev/null >> "$TMP/nx.pr"
+    [ ! -s "$TMP/nx.pr" ]
+}
+nx_gop_ok() {  # cổng gop — housekeeping-*: báo cáo gộp; còn lại: file .md theo field Thư mục spike
+    slug=$(basename "$(cd "$NXD" && pwd)"); root=$(find_project "$NXD"); [ -n "$root" ] || return 1
+    case $slug in
+        housekeeping-*)
+            d=${slug#housekeeping-}
+            [ -f "$root/docs/housekeeping/${d}-report.md" ] ;;
+        *)
+            dir=$(F_A="$NXD/analysis.md" awk "$AWKLIB
+BEGIN {
+    load(\"a\", ENVIRON[\"F_A\"])
+    if (section(\"a\", \"2. Phạm vi\", 2)) print optval(field(\"a\", SS, SE, \"Thư mục spike\"))
+}" < /dev/null)
+            [ -n "$dir" ] && [ -f "$root/${dir%/}.md" ] ;;
+    esac
+}
+nx_duyet_xoa_ok() {
+    slug=$(basename "$(cd "$NXD" && pwd)"); root=$(find_project "$NXD"); [ -n "$root" ] || return 1
+    case $slug in
+        housekeeping-*)
+            d=${slug#housekeeping-}
+            [ -f "$root/docs/housekeeping/${d}-approved.txt" ] ;;
+        *) return 1 ;;
+    esac
+}
+nx_giam_nhe_ok() {  # report.md mục Giảm nhẹ có ít nhất một dòng biện pháp kèm câu duyệt user
+    [ -f "$NXD/report.md" ] || return 1
+    awk 'BEGIN { ok = 0 }
+        /^##[ \t]+Giảm nhẹ/ { insec = 1; next }
+        insec && /^## / { exit }
+        insec && $0 !~ /^[ \t]*$/ && $0 !~ /^## / && /duyệt|đồng ý/ { ok = 1; exit }
+        END { exit ok ? 0 : 1 }' "$NXD/report.md"
+}
+nx_section_ok() {  # $1 = đường dẫn tương đối, $2 = tên mục (##) → 0 có nội dung
+    [ -f "$NXD/$1" ] || return 1
+    awk -v sec="$2" 'BEGIN { insec = 0; ok = 0 }
+        $0 ~ ("^##[ \t]+" sec "([ \t]|$)") { insec = 1; next }
+        insec && /^## / { exit }
+        insec && $0 !~ /^[ \t]*$/ && $0 !~ /^## / && $0 !~ /^\|[-| ]+\|$/ { ok = 1; exit }
+        END { exit ok ? 0 : 1 }' "$NXD/$1"
+}
+nx_verify_tests_ok() {  # $1 = file test scenario → 0 không lỗi STAGE=tests
+    [ -f "$1" ] || return 1
+    : > "$TMP/nx.vt"; vroot=$(find_project "$(dirname "$1")"); [ -n "$vroot" ] || vroot=$(pwd)
+    ROOT=$vroot F_A="$NXD/analysis.md" F_C=$1 CNAME=$(basename "$1") STAGE=tests awk "$AWKLIB
+$DOCS" < /dev/null > "$TMP/nx.vt" 2>&1
+    [ ! -s "$TMP/nx.vt" ]
+}
+nx_add() {  # $1 = người làm, $2 = việc, $3 = đầu vào, $4 = output, $5 = xong khi → một dòng NEXT (BR-10)
+    printf 'NEXT %s · %s · đầu vào: %s · output: %s · xong khi: %s\n' "$1" "$2" "$3" "$4" "$5" >> "$TMP/nx.l"
+}
+nx_outs() {  # $1 = output, $2 = handoff → "output, handoff" (bỏ -)
+    nxo=""; [ "$1" != - ] && nxo=$1; [ "$2" != - ] && nxo="$nxo${nxo:+, }$2"; printf '%s' "${nxo:--}"
+}
+nx_fin() {  # $TMP/nx.l → $TMP/nx.out, số việc vào NXN; nhiều việc cùng lúc → mỗi dòng NEXT tiền tố ∥ (BR-10, R17); WARN giữ nguyên
+    # Tạo bù (R19b, 6.4 (v)): handoff thiếu của bước đã xong gắn vào dòng NEXT đầu tiên của một trong 6 agent (dòng của
+    # user/điều phối viên không nhận — lần chạy sau, khi tới dòng agent, vẫn còn thiếu nên vẫn gắn). WARN reviews/ lạ in trước.
+    if [ -n "$NXTB" ]; then
+        TB=$NXTB AG=" $AGENTS5 " awk '!d && /^NEXT / { w = substr($0, 6); sub(/ · .*$/, "", w); if (index(ENVIRON["AG"], " " w " ")) { $0 = $0 " · tạo bù: " ENVIRON["TB"]; d = 1 } } { print }' "$TMP/nx.l" > "$TMP/nx.l2"
+        cat "$TMP/nx.l2" > "$TMP/nx.l"
+    fi
+    NXN=$(grep -c '^NEXT ' "$TMP/nx.l")
+    { cat "$TMP/nx.w"; if [ "$NXN" -gt 1 ]; then sed 's/^NEXT /∥ NEXT /' "$TMP/nx.l"; else cat "$TMP/nx.l"; fi; } > "$TMP/nx.out"
+}
+nx_verr() {  # $1 = plan|done → lỗi verify của hồ sơ (một lần mỗi hồ sơ; dùng lại hàm kiểm trong cùng tiến trình)
+    [ -f "$TMP/nx.v.$1" ] && return 0
+    : > "$TMP/errs"; : > "$TMP/reviews"; verify_run "$NXD" "$1" < /dev/null > /dev/null 2>&1
+    cp "$TMP/errs" "$TMP/nx.v.$1"; cp "$TMP/reviews" "$TMP/nx.r.$1"; : > "$TMP/errs"; : > "$TMP/warns"
+}
+nx_part() { nx_verr "$1"; F_A="$NXD/analysis.md" ERRS="$TMP/nx.v.$1" PART=$2 awk "$AWKLIB
+$NXPART" < /dev/null; }
+# Kế hoạch đã đóng băng (freeze.ini có [current]): freeze chỉ chạy khi verify plan PASS → các kiểm của kế hoạch coi như xong.
+nx_frozen() { [ -f "$NXD/freeze.ini" ] && [ "$(ini "$NXD/freeze.ini" has_current)" = 1 ]; }
+nx_owner() {  # $1 = đường dẫn → người làm của dòng đầu tiên có output hoặc handoff chứa file đó (BR-9b(2)); không có → điều phối viên
+    nxw=$(PX=$1 awk -F'\t' 'function tail(p, t) { return p == t || substr(p, length(p) - length(t)) == "/" t }
+        $1 == "R" { n = split($8 " " $10, a, /[ ,()+]+/); for (i = 1; i <= n; i++) if (a[i] != "" && a[i] != "-" && tail(ENVIRON["PX"], a[i])) { print $4; exit } }' "$TMP/nx.rows")
+    printf '%s' "${nxw:-điều phối viên}"
+}
+nx_gate() {  # $1 = cổng → 0 đã qua; 1 chưa qua (đã ghi dòng của user/điều phối viên); 2 cổng chưa hỗ trợ (NXWHY)
+    case $1 in
+        cau-hoi)
+            nxq=$(nx_fact q); [ "$nxq" -eq 0 ] && return 0
+            nx_add user "trả lời câu hỏi mục 12 ($nxq câu chưa có Trả lời)" "analysis.md mục 12" "analysis.md mục 12 cột Trả lời" "không còn câu hỏi chưa trả lời" ;;
+        checkpoint-1)
+            { [ "$(nx_fact cp1)" = 1 ] || [ -f "$NXD/acceptance.md" ] || [ -f "$NXD/tasks.md" ]; } && return 0
+            nx_add "điều phối viên" "trình checkpoint 1 (user duyệt phân tích)" "$NXIN" "analysis.md dòng Trạng thái: Đã xác nhận" "Trạng thái chứa Đã xác nhận" ;;
+        freeze)
+            nx_frozen && return 0
+            nx_add "điều phối viên" "checkpoint 2 → freeze (user duyệt acceptance + task list)" "$NXIN" "freeze.ini" "freeze.ini có [current]" ;;
+        merge-changelog)
+            nxq=$(frag_list "$NXD/changelog" | grep -c .); [ "$nxq" -eq 0 ] && return 0
+            nx_add "điều phối viên" "merge-changelog ($nxq file changelog/<task>.md)" "changelog/" "changelog.md" "không còn changelog/<task>.md chưa gộp" ;;
+        release)
+            [ "$(nx_fact gate release "điều phối viên xong")" = 1 ] && return 0
+            nx_add "điều phối viên" "release (CHANGELOG, cleanup, lesson)" "$NXIN" "checkpoints.md dòng release" "dòng cuối tên release trong checkpoints.md là điều phối viên xong" ;;
+        checkpoint:*)
+            nxcp=${1#checkpoint:}
+            [ "$(nx_fact gate "$nxcp" "user duyệt")" = 1 ] && return 0
+            nx_add "điều phối viên" "trình checkpoint $nxcp → user duyệt → ghi checkpoints.md" "$NXIN" "checkpoints.md dòng $nxcp" "dòng cuối tên $nxcp trong checkpoints.md là user duyệt" ;;
+        field:*)
+            nxf=${1#field:}
+            [ "$(nx_field_ok "$nxf")" = 1 ] && return 0
+            nx_add analyst "phân tích chọn và ghi field $nxf ở analysis.md mục 2" "$NXIN" "analysis.md mục 2 field $nxf" "mục 2 có $nxf" ;;
+        chay-that)
+            if [ "$(nx_fact gate chay-that "điều phối viên xong")" = 1 ] && nx_prodruns_ok; then return 0; fi
+            nx_add "điều phối viên" "trình lần chạy thật → user duyệt lần đó → chạy → ghi prod-runs.md" "$NXIN" "prod-runs.md, checkpoints.md dòng chay-that" "prod-runs.md hợp lệ và dòng cuối chay-that là điều phối viên xong" ;;
+        build)
+            [ "$(nx_fact gate build "điều phối viên xong")" = 1 ] && return 0
+            nx_add "điều phối viên" "build (kiểm tra build/release trước khi tiếp)" "$NXIN" "checkpoints.md dòng build" "dòng cuối tên build trong checkpoints.md là điều phối viên xong" ;;
+        dang)
+            [ "$(nx_fact gate dang "điều phối viên xong")" = 1 ] && return 0
+            nx_add "điều phối viên" "dang (đăng lên PR/Confluence theo output)" "$NXIN" "checkpoints.md dòng dang" "dòng cuối tên dang trong checkpoints.md là điều phối viên xong" ;;
+        changelog-project)
+            [ "$(nx_fact gate changelog-project "điều phối viên xong")" = 1 ] && return 0
+            nx_add "điều phối viên" "changelog-project (ghi CHANGELOG.md project)" "$NXIN" "checkpoints.md dòng changelog-project" "dòng cuối changelog-project là điều phối viên xong" ;;
+        don)
+            [ "$(nx_fact gate don "điều phối viên xong")" = 1 ] && return 0
+            nx_add "điều phối viên" "don (xoá thư mục tạm)" "$NXIN" "checkpoints.md dòng don" "dòng cuối don là điều phối viên xong" ;;
+        go-no-go)
+            [ "$(nx_fact gate go-no-go "user duyệt")" = 1 ] && return 0
+            nx_add "điều phối viên" "go/no-go (user quyết định)" "$NXIN" "checkpoints.md dòng go-no-go" "dòng cuối go-no-go là user duyệt" ;;
+        giam-nhe)
+            nx_giam_nhe_ok && return 0
+            nx_add "điều phối viên" "trình biện pháp giảm nhẹ → user duyệt từng biện pháp → thực hiện → ghi report.md mục Giảm nhẹ" "$NXIN" "report.md mục Giảm nhẹ" "mục Giảm nhẹ có dòng biện pháp kèm câu duyệt" ;;
+        gop)
+            nx_gop_ok && return 0
+            slug=$(basename "$(cd "$NXD" && pwd)")
+            case $slug in
+                housekeeping-*)
+                    d=${slug#housekeeping-}
+                    nx_add "điều phối viên" "gộp báo cáo housekeeping docs/housekeeping/${d}-report.md" "$NXIN" "docs/housekeeping/${d}-report.md" "có file báo cáo gộp" ;;
+                *)
+                    nx_add "điều phối viên" "gộp kết quả spike (file tổng hợp trong Thư mục spike)" "$NXIN" "Thư mục spike + file .md" "có file tổng hợp" ;;
+            esac ;;
+        duyet-xoa)
+            nx_duyet_xoa_ok && return 0
+            slug=$(basename "$(cd "$NXD" && pwd)"); d=${slug#housekeeping-}
+            nx_add "điều phối viên" "duyệt xoá (user duyệt danh sách → ghi docs/housekeeping/${d}-approved.txt)" "$NXIN" "docs/housekeeping/${d}-approved.txt" "có file approved" ;;
+        *) NXWHY="flow.conf: cổng '$1' chưa hỗ trợ"; return 2 ;;
+    esac
+    return 1
+}
+nx_gates() {  # $1 = các cổng (phân cách bằng dấu phẩy, - = không có) → như nx_gate, dừng ở cổng đầu tiên chưa qua
+    [ "$1" = - ] && return 0
+    printf '%s\n' "$1" | tr ',' '\n' | sed 's/^ *//; s/ *$//' > "$TMP/nx.c"
+    while IFS= read -r nxc; do
+        [ -n "$nxc" ] || continue
+        nx_gate "$nxc"; nxs=$?; [ "$nxs" = 0 ] || return "$nxs"
+    done < "$TMP/nx.c"
+    return 0
+}
+nx_plan() {  # xong khi verify:plan (BR-9 dòng 7–8): lăng kính bắt buộc + cổng kế hoạch; S1/S2 mở → chủ file sửa trước
+    nx_verr plan; [ -s "$TMP/nx.v.plan" ] || return 0
+    nxmiss=""; nxown=0
+    while IFS="$NXTAB" read -r nxr nxwhy; do
+        [ -n "$nxr" ] || continue
+        if [ ! -f "$NXD/reviews/$nxr.md" ]; then nxmiss="$nxmiss $nxr"; continue; fi
+        grep -q "^reviews/$nxr\.md" "$TMP/nx.v.plan" || continue
+        RF="$NXD/reviews/$nxr.md" awk "$AWKLIB
+$NXFIND" < /dev/null > "$TMP/nx.f"
+        if [ -s "$TMP/nx.f" ]; then
+            while IFS="$NXTAB" read -r nxn nxlv nxp; do
+                nx_add "$(nx_owner "$nxp")" "sửa phát hiện #$nxn ($nxlv) của reviews/$nxr.md" "reviews/$nxr.md" "$nxp" "phát hiện #$nxn Đã xử lý, reviewer đánh giá lại ĐẠT"
+                nxown=1
+            done < "$TMP/nx.f"
+        else nxmiss="$nxmiss $nxr"; fi
+    done < "$TMP/nx.r.plan"
+    [ "$nxown" = 1 ] && return 1
+    if [ -n "$nxmiss" ]; then
+        if [ "$(nx_fact high)" = 1 ]; then
+            # Mức ≥ Cao: mỗi lăng kính một dòng ∥ chỉ ghi reviews/<lăng kính>.md; handoff của bước chỉ dòng cổng kế hoạch ghi (quyết định điều phối viên 2026-12-02).
+            for nxr in $nxmiss; do nx_add "$nx_who" "$nx_id (lăng kính $nxr)" "$NXIN" "reviews/$nxr.md" "reviews/$nxr.md ĐẠT, không S1/S2 mở"; done
+        else
+            nxl=""; nxo=""
+            for nxr in $nxmiss; do nxl="$nxl${nxl:+, }$nxr"; nxo="$nxo${nxo:+, }reviews/$nxr.md"; done
+            nx_add "$nx_who" "$nx_id (lăng kính $nxl + cổng kế hoạch)" "$NXIN" "$(nx_outs "$nxo, reviews/reviewer-plan.md" "$nx_hof")" "$nx_done"
+        fi
+        return 1
+    fi
+    if grep -q '^reviews/reviewer-plan\.md' "$TMP/nx.v.plan"; then
+        nx_add "$nx_who" "$nx_id (cổng kế hoạch)" "$NXIN" "$(nx_outs reviews/reviewer-plan.md "$nx_hof")" "$nx_done"; return 1
+    fi
+    # Lỗi khác (vd docs/work-plan.md): chủ file theo flow.conf, không có → điều phối viên.
+    sed 's/:.*$//' "$TMP/nx.v.plan" | grep -v '^reviews/' | awk '!s[$0]++' > "$TMP/nx.f"
+    while IFS= read -r nxp; do nx_add "$(nx_owner "$nxp")" "sửa lỗi verify --stage plan ở $nxp" "pipeline-check verify --stage plan" "$nxp" "$nx_done"; done < "$TMP/nx.f"
+    [ -s "$TMP/nx.f" ] || nx_add "$nx_who" "$nx_id" "$NXIN" "$(nx_outs "$nx_out" "$nx_hof")" "$nx_done"
+    return 1
+}
+# Vòng task (BR-9 dòng 10–11, R17, R24, R30): dòng bước ID `T<n>` = làm task, ID `<x>-T<n>` = việc trên task đã bàn giao.
+# Đầu vào: ROWS (dòng bước của nhóm), TW (dòng NXT của WAVES), SCOPE/PCONF (vùng → suy agent khi thiếu cột), D (hồ sơ).
+# In WARN (trước) rồi NEXT theo thứ tự task, dòng cuối "ST\t0" (mọi task done) hoặc "ST\t1"; lỗi tasks.md → "ERR\t<lý do>".
+NXTASK='
+function zconf(path, base,   l, k, key, v, n, a, i) {
+    while ((getline l < path) > 0) {
+        sub(/\r$/, "", l); l = trim(l); if (l == "" || l ~ /^#/) continue
+        k = index(l, "="); if (k < 2) continue
+        key = trim(substr(l, 1, k - 1)); v = trim(substr(l, k + 1))
+        if (key == "frozen" && !base) { FROZ[++NFROZ] = v; continue }
+        if (key ~ /^zone\./) { key = substr(key, 6); if (base) { if (!(key in PAT)) ZN[++NZ] = key; PAT[key] = v } else if (key in PAT) PAT[key] = v; continue }
+        if (base && key ~ /^agent\..*\.write$/) { n = split(v, a, /[ \t]*,[ \t]*/); for (i = 1; i <= n; i++) if (trim(a[i]) != "" && substr(trim(a[i]), 1, 1) != "@") WR[trim(a[i])] = 1 }
+    }
+    close(path)
+}
+function g2r(g,   r, i, c, n) {
+    g = tolower(g); r = ""; n = length(g); i = 1
+    while (i <= n) {
+        c = substr(g, i, 1)
+        if (c == "*" && substr(g, i + 1, 1) == "*") { if (substr(g, i + 2, 1) == "/") { r = r "(.*/)?"; i += 3 } else { r = r ".*"; i += 2 }; continue }
+        if (c == "*") r = r "[^/]*"; else if (c == "?") r = r "[^/]"
+        else if (index(".+()^$|{}[]\\", c)) r = r "[" (c == "\\" ? "\\\\" : c == "^" ? "\\^" : c == "]" ? "\\]" : c) "]"
+        else r = r c
+        i++
+    }
+    return "^" r "$"
+}
+function zoneof(rel,   z, i) { for (z = 1; z <= NZ; z++) for (i = 1; i <= RN[z]; i++) if (rel ~ RX[z, i]) return ZN[z]; return "code" }
+# R24: thiếu cột → vùng của file Output: vùng không agent nào ghi → điều phối viên; automation/spec → qc-engineer; còn lại implementer.
+function infer(t,   n, f, i, z, co, au) {
+    n = split(TF[t], f, "\037"); co = 0; au = 0
+    for (i = 1; i <= n; i++) { if (f[i] == "") continue; z = zoneof(tolower(f[i])); if (!(z in WR)) co = 1; else if (z == "automation" || z == "spec") au = 1 }
+    return co ? "điều phối viên" : au ? "qc-engineer" : "implementer"
+}
+function warn(m) { if (!(m in WS)) { WS[m] = 1; W = W "WARN " m "\n" } }
+function khi(r, t,   k, c, v, j) {   # điều kiện <khi> của dòng r cho task t
+    if (RK[r] == "-") return 1
+    k = index(RK[r], "="); c = k ? substr(RK[r], 1, k - 1) : RK[r]; v = k ? substr(RK[r], k + 1) : RK[r]; j = KI[c]
+    if (TV[t, j] != "\001") return TV[t, j] == v
+    if (AF[j] != "\001") return optval(AF[j]) == v
+    if (v == RW[r]) { warn("tasks.md không có cột " c " — suy " tolower(c) " theo vùng Output"); return infer(t) == v }
+    warn("tasks.md không có cột " c " — điều phối viên tự quyết " tolower(c)); return 0
+}
+# <khi> của dòng r cho task đã done: chỉ theo giá trị có thật (cột tasks.md hoặc field analysis.md) — không suy, không WARN.
+function khiq(r, t,   k, c, v, j) {
+    if (RK[r] == "-") return 1
+    k = index(RK[r], "="); c = k ? substr(RK[r], 1, k - 1) : RK[r]; v = k ? substr(RK[r], k + 1) : RK[r]; j = KI[c]
+    if (TV[t, j] != "\001") return TV[t, j] == v
+    if (AF[j] != "\001") return optval(AF[j]) == v
+    return 0
+}
+# Tên mục trong ô output của flow.conf ("<file> mục <tên>", <n> đã thế) → <tên>; không có "mục" → rỗng.
+function secof(o) { if (!sub(/^.* mục /, "", o)) return ""; sub(/,.*$/, "", o); return trim(o) }
+# Dòng review code (xong khi tasks:<lăng kính>[+<lăng kính>]): mọi reviews/<lăng kính>.md có tiêu đề đúng tên mục sec
+# (tên mục lấy từ flow.conf, không hằng số; "T10" không khớp "T1") → 1. sec rỗng → không có mục để kiểm → 1.
+function lensdone(r, sec,   n, L, i, p, l, ok) {
+    if (sec == "") return 1
+    n = split(substr(RD[r], 7), L, "+")
+    for (i = 1; i <= n; i++) {
+        p = D "/reviews/" L[i] ".md"; ok = 0
+        while ((getline l < p) > 0) {
+            sub(/\r$/, "", l); if (!sub(/^#+[ \t]+/, "", l)) continue
+            if (l == sec || substr(l, 1, length(sec) + 1) == sec " " || substr(l, 1, length(sec) + 1) == sec "\t") { ok = 1; break }
+        }
+        close(p); if (!ok) return 0
+    }
+    return 1
+}
+function sub_n(s, id) { gsub(/T<n>/, id, s); return s }
+function outs(o, h) { o = (o == "-") ? "" : o; if (h != "-") o = o (o == "" ? "" : ", ") h; return o == "" ? "-" : o }
+function has(p,   l, ok) { ok = (getline l < p) >= 0; close(p); return ok }
+function add(who, job, inp, out, done) { NX = NX "NEXT " who " · " job " · đầu vào: " inp " · output: " out " · xong khi: " done "\n" }
+BEGIN {
+    D = ENVIRON["D"]; nk = split(ENVIRON["NXKHI"], KC, "\n"); for (j = 1; j <= nk; j++) KI[KC[j]] = j
+    if (ENVIRON["F_A"] != "" && has(ENVIRON["F_A"])) { load("a", ENVIRON["F_A"]); for (j = 1; j <= nk; j++) AF[j] = field("a", 1, N["a"] + 1, KC[j]) }
+    else for (j = 1; j <= nk; j++) AF[j] = "\001"
+    zconf(ENVIRON["SCOPE"], 1); if (ENVIRON["PCONF"] != "") zconf(ENVIRON["PCONF"], 0)
+    for (z = 1; z <= NZ; z++) { np = split(PAT[ZN[z]], a, /[ \t]*,[ \t]*/); RN[z] = 0
+        for (i = 1; i <= np; i++) { g = trim(a[i]); if (g == "") continue
+            if (g == "@frozen") { for (f = 1; f <= NFROZ; f++) RX[z, ++RN[z]] = g2r(FROZ[f]); continue }
+            RX[z, ++RN[z]] = g2r(g) } }
+    while ((getline l < ENVIRON["ROWS"]) > 0) {
+        split(l, c, "\t"); if (c[1] != "R") continue
+        if (c[3] == "T<n>") { r = ++NDO; p = "do" } else if (c[3] ~ /-T<n>$/) { r = ++NCK; p = "ck" } else continue
+        RW[p r] = c[4]; RK[p r] = c[5]; RO[p r] = c[8]; RH[p r] = c[10]; RD[p r] = c[11]
+    }
+    while ((getline l < ENVIRON["TW"]) > 0) {
+        if (l ~ /^ERR /) { sub(/^ERR [^\t]*\t/, "", l); print "ERR\t" l; exit }
+        if (l !~ /^NXT\t/) continue
+        n = split(l, c, "\t"); t = ++NT; TI[t] = c[2]; TS[t] = c[3]; TR[t] = c[4]; TD[t] = c[5]; TF[t] = c[6]
+        for (j = 1; j <= nk; j++) TV[t, j] = (6 + j <= n) ? c[6 + j] : "\001"
+    }
+    for (t = 1; t <= NT; t++) {
+        id = TI[t]
+        if (TS[t] == "done") {   # R30: task done mà review code bắt buộc chưa có mục trong file lăng kính → vẫn giao reviewer
+            rv = 0
+            for (r = 1; r <= NCK; r++) {
+                k = "ck" r; if (RD[k] !~ /^tasks:/ || !khiq(k, t) || lensdone(k, secof(sub_n(RO[k], id)))) continue
+                job = "lăng kính " substr(RD[k], 7) " · review code " id; gsub(/\+/, " + ", job); h = sub_n(RH[k], id); o = outs(sub_n(RO[k], id), h)
+                add(RW[k], job, has(D "/handoff/" id ".md") ? "handoff/" id ".md" : "tasks.md mục " id, o, "có " o); rv = 1
+            }
+            pend += rv; continue
+        }
+        pend++
+        if (TS[t] == "todo" && TR[t] == 1) {
+            inp = "tasks.md mục " id; nd = split(TD[t], d, " ")
+            for (j = 1; j <= nd; j++) if (has(D "/handoff/" d[j] ".md")) inp = inp ", handoff/" d[j] ".md"
+            who = ""; for (r = 1; r <= NDO; r++) if (khi("do" r, t)) { who = RW["do" r]; break }
+            if (who != "") add(who, "task " id, inp, outs(sub_n(RO["do" r], id), sub_n(RH["do" r], id)), "Done khi của " id " đạt, có " sub_n(RH["do" r], id))
+            else add("điều phối viên", "task " id, inp, outs(NDO ? sub_n(RO["do1"], id) : "-", "-"), "Done khi của " id " đạt")
+            continue
+        }
+        if (TS[t] == "doing" && has(D "/handoff/" id ".md")) {
+            for (r = 1; r <= NCK; r++) {
+                if (!khi("ck" r, t)) continue
+                lz = RD["ck" r]; job = (lz ~ /^tasks:/) ? "lăng kính " substr(lz, 7) " · review code " id : "kiểm task " id; gsub(/\+/, " + ", job)
+                h = sub_n(RH["ck" r], id)
+                add(RW["ck" r], job, "handoff/" id ".md", outs(sub_n(RO["ck" r], id), h), (h == "-" ? "" : "có " h ", ") "điều phối viên đặt " id " done")
+            }
+            continue
+        }
+        wl = wl (wl == "" ? "" : ", ") id " (" TS[t] (TS[t] == "doing" ? ", chưa có handoff/" id ".md" : TS[t] == "todo" ? ", chờ phụ thuộc hoặc chung file" : "") ")"
+    }
+    if (pend && NX == "" && wl != "") warn("vòng task chưa có việc giao: " wl)
+    printf "%s%s", W, NX; print "ST\t" (pend ? 1 : 0)
+}
+'
+nx_istask() { [ -f "$NXD/tasks.md" ] || return 1; case $nx_id in 'T<n>'|*'-T<n>') return 0 ;; esac; return 1; }
+nx_tasks() {  # vòng task của nhóm hiện tại ($TMP/nx.ga) → 0 mọi task done; 1 chưa (đã ghi NEXT/WARN); 2 lỗi tasks.md (NXWHY)
+    nxkc=$(awk -F'\t' '($3 == "T<n>" || $3 ~ /-T<n>$/) && $5 != "-" { k = $5; sub(/=.*$/, "", k); if (!s[k]++) print k }' "$TMP/nx.ga")
+    NXW=1 NXKHI=$nxkc F_T="$NXD/tasks.md" awk "$AWKLIB
+$WAVES" < /dev/null > "$TMP/nx.tw"
+    nxr=$(find_project "$NXD"); nxpc=""; [ -n "$nxr" ] && nxpc="$nxr/docs/pipeline.conf"
+    D=$NXD NXKHI=$nxkc ROWS="$TMP/nx.ga" TW="$TMP/nx.tw" F_A="$NXD/analysis.md" SCOPE="$(dirname "$NXFLOW")/scope.conf" PCONF=$nxpc awk "$AWKLIB
+$NXTASK" < /dev/null > "$TMP/nx.tt"
+    if grep -q '^ERR' "$TMP/nx.tt"; then NXWHY="tasks.md: $(sed -n 's/^ERR\t//p' "$TMP/nx.tt" | head -n 1)"; return 2; fi
+    grep -e '^NEXT ' -e '^WARN ' "$TMP/nx.tt" >> "$TMP/nx.l"
+    grep -q "^ST${NXTAB}0" "$TMP/nx.tt" && return 0
+    return 1
+}
+nx_check() {  # kiểu kiểm "xong khi" của dòng hiện tại (nx_*) → 0 đã xong; 1 chưa xong (đã ghi dòng NEXT); 2 chưa hỗ trợ (NXWHY)
+    nxv=$nx_id
+    case $nx_done in
+        file:*) [ -e "$NXD/${nx_done#file:}" ] && return 0 ;;
+        handoff:*) [ -f "$NXD/handoff/${nx_done#handoff:}.md" ] && return 0 ;;
+        verify:analysis|verify:impact|verify:acceptance|verify:tasks)
+            nx_frozen && return 0
+            [ -z "$(nx_part plan "${nx_done#verify:}")" ] && return 0 ;;
+        verify:plan) nx_frozen && return 0; nx_plan; return $? ;;
+        verify:done) [ -z "$(nx_part done all)" ] && return 0 ;;
+        verify:done-pre-review) [ -z "$(nx_part done pre)" ] && return 0 ;;
+        verify:report)
+            : > "$TMP/errs"; check_report "$NXD" "$(pipe_of "$NXD")"
+            nxe=$(cat "$TMP/errs"); : > "$TMP/errs"; [ -z "$nxe" ] && return 0 ;;
+        verify-tests:*)
+            nx_verify_tests_ok "$NXD/${nx_done#verify-tests:}" && return 0 ;;
+        prodruns) nx_prodruns_ok && return 0 ;;
+        section:*)
+            nxs=${nx_done#section:}; nxsf=${nxs%%#*}; nxss=${nxs#*#}
+            nx_section_ok "$nxsf" "$nxss" && return 0 ;;
+        review:*)
+            : > "$TMP/errs"; review_file "$NXD" "${nx_done#review:}" "xong khi của $nx_id"
+            nxe=$(cat "$TMP/errs"); : > "$TMP/errs"; [ -z "$nxe" ] && return 0
+            nxv="$nx_id (lăng kính ${nx_done#review:})" ;;
+        tasks|tasks:*)
+            # Vòng task: mọi task (lọc theo cột của <khi> khi có) done. tasks:<lăng kính>[+<lăng kính>] = lăng kính review code.
+            nxa=""; nxb=""; [ "$nx_khi" != - ] && { nxa=${nx_khi%%=*}; nxb=${nx_khi#*=}; }
+            if [ -f "$NXD/tasks.md" ]; then nxl=$(nx_fact tasks "$nxa" "$nxb"); [ -z "$nxl" ] && return 0; nxv="$nxv ($nxl)"; fi
+            case $nx_done in tasks:*) nxv="$nxv — lăng kính $(printf '%s' "${nx_done#tasks:}" | sed 's/+/ + /g')" ;; esac ;;
+        *) NXWHY="flow.conf: kiểu kiểm '$nx_done' chưa hỗ trợ"; return 2 ;;
+    esac
+    case $nx_id in
+        review)
+            [ "$nxv" = "$nx_id" ] && nxlk=$(F_A="$NXD/analysis.md" FIELD=Lăng kính awk "$AWKLIB
+BEGIN { load(\"a\", ENVIRON[\"F_A\"]); if (section(\"a\", \"2. Phạm vi\", 2)) print optval(field(\"a\", SS, SE, ENVIRON[\"FIELD\"])) }" < /dev/null)
+            [ -n "$nxlk" ] && nxv="$nx_id (lăng kính $(printf '%s' "$nxlk" | sed 's/,/, /g'))" ;;
+        option-*)
+            nxv="$nx_id (mỗi phương án một phiên ∥ khi ≥ 3 phương án)" ;;
+    esac
+    nx_add "$nx_who" "$nxv" "$NXIN" "$(nx_outs "$nx_out" "$nx_hof")" "$nx_done"
+    return 1
+}
+nx_khi_ok() { [ "$nx_khi" = - ] && return 0; [ "$(nx_fact khi "${nx_khi%%=*}" "${nx_khi#*=}")" = 1 ]; }
+nx_read() { IFS="$NXTAB" read -r nx_k nx_grp nx_id nx_who nx_khi nx_cho nx_sau nx_out nx_tpl nx_hof nx_done; }
+nx_one() {  # $1 = hồ sơ → 0: dòng NEXT trong $TMP/nx.out (NXN việc); 1: hồ sơ lỗi, lý do trong NXWHY
+    NXD=$1; NXWHY=""; NXN=0; NXTB=""; : > "$TMP/nx.l"; : > "$TMP/nx.out"; : > "$TMP/nx.w"; rm -f "$TMP"/nx.v.* "$TMP"/nx.r.*
+    [ -d "$NXD" ] || { NXWHY="hồ sơ không tồn tại"; return 1; }
+    nxf=$(nx_flowconf); [ -f "$nxf" ] || { NXWHY="không đọc được flow.conf"; return 1; }
+    reviews_unknown "$NXD" | sed 's/^/WARN /' > "$TMP/nx.w"   # R22, BR-13: không chặn, không đổi dòng NEXT
+    if [ -f "$NXD/analysis.md" ]; then nxp=$(pipe_of "$NXD"); else nxp=$(slug_pipe "$(basename "$(cd "$NXD" && pwd)")"); fi
+    if [ -z "$nxp" ]; then   # BR-9 dòng 1: không đoán Pipeline
+        if [ -f "$NXD/analysis.md" ]; then nx_add analyst "sửa analysis.md mục 2: Pipeline trống" "analysis.md" "analysis.md mục 2" "mục 2 có Pipeline hợp lệ"
+        else nx_add analyst "1-2-phan-tich (chưa có analysis.md, chưa biết Pipeline)" "yêu cầu của user (brief của điều phối viên)" "analysis.md, handoff/1-2-phan-tich.md" "verify:analysis"; fi
+        nx_fin; return 0
+    fi
+    P=$nxp awk "$NXROWS" "$nxf" > "$TMP/nx.rows"
+    nxdecl=$(sed -n "s/^D$NXTAB//p" "$TMP/nx.rows" | head -n 1)
+    if [ -z "$nxdecl" ]; then
+        if is_work_pipe "$nxp" || is_report_pipe "$nxp"; then NXWHY="flow.conf chưa có Pipeline '$nxp' (thiếu dòng pipeline.$nxp = <file>)"; return 1; fi
+        nx_add analyst "sửa analysis.md mục 2: Pipeline '$nxp' không hợp lệ" "analysis.md" "analysis.md mục 2" "mục 2 có Pipeline hợp lệ"; nx_fin; return 0
+    fi
+    if ! grep -q "^R$NXTAB" "$TMP/nx.rows"; then   # khai báo không có dòng bước → làm trực tiếp (BR-16)
+        nx_add "điều phối viên" "làm trực tiếp theo $nxdecl" "yêu cầu của user" "-" "xong việc theo $nxdecl"; nx_fin; return 0
+    fi
+    NXIN="yêu cầu của user (brief của điều phối viên)"
+    for nxg in $(awk -F'\t' '$1 == "R" && !s[$2]++ { print $2 }' "$TMP/nx.rows"); do
+        awk -F'\t' -v g="$nxg" '$1 == "R" && $2 == g' "$TMP/nx.rows" > "$TMP/nx.g"
+        : > "$TMP/nx.ga"
+        # Dòng của vòng task: <khi> xét theo từng task (nx_tasks), không theo cả hồ sơ.
+        while nx_read; do { nx_istask || nx_khi_ok; } && printf '%s\n' "R$NXTAB$nx_grp$NXTAB$nx_id$NXTAB$nx_who$NXTAB$nx_khi$NXTAB$nx_cho$NXTAB$nx_sau$NXTAB$nx_out$NXTAB$nx_tpl$NXTAB$nx_hof$NXTAB$nx_done" >> "$TMP/nx.ga"; done < "$TMP/nx.g"
+        [ -s "$TMP/nx.ga" ] || continue
+        for nxphase in cho check sau; do
+            nxs=0; nxtk=0
+            while nx_read; do
+                if [ "$nxphase" = check ] && nx_istask; then nxtk=1; continue; fi
+                case $nxphase in cho) nx_gates "$nx_cho" ;; check) nx_check ;; sau) nx_gates "$nx_sau" ;; esac
+                nxs=$?
+                [ "$nxs" = 2 ] && return 1
+                [ "$nxphase" != check ] && [ "$nxs" = 1 ] && break
+            done < "$TMP/nx.ga"
+            if [ "$nxtk" = 1 ]; then nx_tasks; [ $? = 2 ] && return 1; fi
+            [ -s "$TMP/nx.l" ] && { nx_fin; return 0; }   # dòng đầu tiên chưa xong + các dòng ∥ cùng nhóm, hoặc cổng chưa qua
+        done
+        # Đầu vào của nhóm sau: handoff của nhóm này (có file), không có → output đầy đủ (BR-10).
+        # Handoff thiếu của bước đã xong (trừ vòng task — handoff theo từng task) → tạo bù ở dòng agent kế tiếp (R19b).
+        nxin=""
+        while nx_read; do
+            if [ "$nx_hof" != - ] && [ -f "$NXD/$nx_hof" ]; then nxin="$nxin${nxin:+, }$nx_hof"
+            elif [ "$nx_out" != - ]; then nxin="$nxin${nxin:+, }$nx_out"; fi
+            case $nx_id in 'T<n>'|*'-T<n>') ;; *) [ "$nx_hof" != - ] && [ ! -f "$NXD/$nx_hof" ] && NXTB="$NXTB${NXTB:+, }$nx_hof" ;; esac
+        done < "$TMP/nx.ga"
+        [ -n "$nxin" ] && NXIN=$nxin
+    done
+    nx_fin; return 0
+}
+cmd_next() {  # "$@" = hồ sơ (R15): một → dòng NEXT + RESULT next: <n> việc; nhiều → mỗi hồ sơ một khối "== <hồ sơ>" + RESULT tổng
+    [ $# -gt 0 ] || { echo "Dùng: next <feature-dir> [<feature-dir>...]"; exit 2; }
+    if [ $# -eq 1 ]; then
+        if nx_one "$1"; then cat "$TMP/nx.out"; echo "RESULT next: $NXN việc"; exit 0; fi
+        printf 'RESULT next: FAIL %s\n' "$NXWHY"; exit 1   # CODE-06: dữ liệu (lý do, đường dẫn) qua printf %s — dash diễn giải \ trong echo
+    fi
+    nxk=$#; nxt=0; nxbad=0
+    for nxd in "$@"; do
+        printf '== %s\n' "$nxd"
+        if nx_one "$nxd"; then cat "$TMP/nx.out"; nxt=$((nxt + NXN)); else printf 'FAIL %s\n' "$NXWHY"; nxbad=$((nxbad + 1)); fi
+    done
+    if [ "$nxbad" -gt 0 ]; then echo "RESULT next: FAIL $nxbad/$nxk hồ sơ lỗi · $nxt việc"; exit 1; fi
+    echo "RESULT next: $nxt việc · $nxk hồ sơ"; exit 0
+}
+# next:end
+
 # ---------- main ----------
 
 cmd=${1:-}; [ $# -gt 0 ] && shift
+[ "$cmd" = next ] && cmd_next "$@"   # next nhận nhiều hồ sơ (R15) — không qua bộ đọc tham số chung
 target=""; if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then target=$1; shift; fi
-stage=""; lint_only=0; reason=""; project="."; tail_n=30; analysis=""; grep_s=""; unused=0
+stage=""; lint_only=0; reason=""; project="."; tail_n=30; analysis=""; grep_s=""; unused=0; lint_scope=task
 while [ $# -gt 0 ]; do
     case $1 in
         --lint-only) lint_only=1 ;;
@@ -2081,6 +2919,7 @@ while [ $# -gt 0 ]; do
         --stage) stage=${2:-}; shift ;;
         --reason) reason=${2:-}; shift ;;
         --project) project=${2:-}; shift ;;
+        --scope) lint_scope=${2:-}; shift ;;
         --tail) tail_n=${2:-30}; shift ;;
         --analysis) analysis=${2:-}; shift ;;
         --grep) grep_s=${2:-}; shift ;;
@@ -2099,20 +2938,17 @@ case $cmd in
             err analysis.md 0 "Pipeline '$pipe0' có triển khai (acceptance, task) — dùng verify <feature> --stage plan|done"; finish
         fi
         if [ "$stage" = report ]; then check_report "$target" "$pipe0"; finish; fi
-        check_docs "$target" "$stage"
-        check_gates "$target" "$stage"
+        verify_run "$target" "$stage"
         if [ "$stage" = done ]; then
-            case $pipe0 in Migration|"Hạ tầng"|"Sửa dữ liệu") check_prodruns "$target" "$pipe0" ;; esac
-            check_fragments "$target"
-            check_gauge_report "$target"
-            check_freeze "$target"
             if [ "$(nerr)" -eq 0 ]; then set_done "$target" 1; else set_done "$target" 0; fi
         fi
         finish ;;
     freeze) cmd_freeze "$target" "$lint_only" "$reason" ;;
     restart) cmd_restart "$target" "$reason" ;;
     cleanup) cmd_cleanup "$target" ;;
-    lint) cmd_lint "$project" "$tail_n" ;;
+    lint)
+        case $lint_scope in task|full) ;; *) err pipeline-check.sh 0 "--scope phải là task hoặc full"; finish ;; esac
+        cmd_lint "$project" "$tail_n" ;;
     fix) cmd_fix "$project" "$tail_n" ;;
     run)
         # Nhóm lệnh chạy riêng, không nằm trong lint vì chậm/cần môi trường: mutation, e2e...
@@ -2134,5 +2970,5 @@ $DOCS" >> "$TMP/errs"; else err "$(basename "$target")" 0 "không tồn tại"; 
     lessons) cmd_lessons "$target" ;;
     waves) [ -n "$target" ] || { echo "Dùng: waves <feature-dir>"; exit 2; }; cmd_waves "$target" ;;
     merge-changelog) [ -n "$target" ] || { echo "Dùng: merge-changelog <feature-dir>"; exit 2; }; cmd_merge_changelog "$target" ;;
-    *) echo "Dùng: pipeline-check.sh verify|verify-tests|freeze|restart|cleanup|fix|run|steps|lint|lessons|waves|merge-changelog ... (xem đầu file)"; exit 2 ;;
+    *) echo "Dùng: pipeline-check.sh verify|verify-tests|freeze|restart|cleanup|fix|run|steps|lint|lessons|waves|merge-changelog|next ... (xem đầu file)"; exit 2 ;;
 esac

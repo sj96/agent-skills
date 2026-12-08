@@ -4,7 +4,7 @@
 
 ## 4. Acceptance — checklist + test scenario 🔒
 
-Viết `acceptance.md` theo `templates/acceptance.md`, **cực kỳ chi tiết**, trước khi viết bất kỳ dòng triển khai nào. **Đầu vào:** `analysis.md` đã xong bước 3 — bảng ảnh hưởng, mức độ ảnh hưởng hệ thống, scenario hiện có bị ảnh hưởng (regression và scenario rollback lấy từ đó); không viết song song với bước 3. Đây là hợp đồng định nghĩa "xong". Sinh scenario theo skill `sj96-test-design` (chọn kỹ thuật theo dấu hiệu trong yêu cầu, error guessing từ knowledge, regression từ bảng ảnh hưởng) — không liệt kê theo cảm hứng.
+Viết `acceptance.md` theo `templates/acceptance.md`, **cực kỳ chi tiết**, trước khi viết bất kỳ dòng triển khai nào. **Người làm:** `qc-engineer`, nhận việc theo dòng `NEXT` của `pipeline-check next <feature>`; đọc `handoff/3-cau-truc-base.md` + mục được trỏ, không đọc cả hồ sơ. File chưa có → `cp templates/acceptance.md docs/features/<slug>/acceptance.md` rồi Edit (không đưa nội dung qua stdin/heredoc). Xong bước → ghi `handoff/4-acceptance.md` theo `templates/handoff.md` (≤ 30 dòng, `Agent: qc-engineer`, chạy lại thì ghi đè). **Đầu vào:** `analysis.md` đã xong bước 3 — bảng ảnh hưởng, mức độ ảnh hưởng hệ thống, scenario hiện có bị ảnh hưởng (regression và scenario rollback lấy từ đó); không viết song song với bước 3. Đây là hợp đồng định nghĩa "xong". Sinh scenario theo skill `sj96-test-design` (chọn kỹ thuật theo dấu hiệu trong yêu cầu, error guessing từ knowledge, regression từ bảng ảnh hưởng) — không liệt kê theo cảm hứng.
 
 **Độ phủ bắt buộc** — mỗi mục dưới đây phải có ít nhất 1 scenario, ghi rõ ID nguồn:
 - Mỗi requirement (R*) và acceptance criteria trong `analysis.md`

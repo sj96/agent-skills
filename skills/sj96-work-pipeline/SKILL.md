@@ -70,11 +70,11 @@ Hồ sơ của một việc: `docs/features/<slug>/` gồm `analysis.md`, `accep
 
 `<skill>` = thư mục chứa file này. Trong tài liệu, `pipeline-check <lệnh>` nghĩa là một trong hai dòng trên.
 
-Bảng đầy đủ các lệnh (`verify`, `freeze`, `fix`, `lint`, `run`, `steps`, `verify-tests`, `restart`, `cleanup`, `waves`, `merge-changelog`, `lessons`) và từng lệnh kiểm gì: [reference/pipeline-check.md](reference/pipeline-check.md).
+Bảng đầy đủ các lệnh (`verify`, `freeze`, `fix`, `lint`, `run`, `steps`, `verify-tests`, `restart`, `cleanup`, `waves`, `merge-changelog`, `next`, `lessons`) và từng lệnh kiểm gì: [reference/pipeline-check.md](reference/pipeline-check.md).
 
 ## Điều phối bằng agent
 
-Session chính là **điều phối viên**: chọn pipeline, gọi `planner` giữ kế hoạch tổng `docs/work-plan.md`, giao từng bước cho agent theo vai trò (skill `sj96-workflow-setup`; **mọi việc sẵn sàng giao cùng lúc**, task triển khai xếp đợt bằng `pipeline-check waves`), gom câu hỏi về cho user, chạy `freeze`/`restart`/`cleanup`/`merge-changelog`, ghi `docs/debt.md` (từ mục "Debt:" trong báo cáo agent), làm Release. Agent không hỏi user trực tiếp; mỗi agent chỉ đọc/sửa vùng trong `scope.conf`. Ma trận giao việc theo pipeline, song song, bảng review bắt buộc, phạm vi, chế độ vai trò cho công cụ không có agent: [orchestration.md](orchestration.md) — **điều phối viên đọc file này trước khi giao việc**.
+Session chính là **điều phối viên**: chọn pipeline, chạy `pipeline-check next <feature>` rồi giao theo dòng `NEXT` cho một trong **6 agent** (skill `sj96-workflow-setup`; `analyst` giữ `docs/work-plan.md` khi brief có kế hoạch tổng; **mọi việc sẵn sàng giao cùng lúc**, task sau `freeze` xếp đợt bằng `pipeline-check waves`), gom câu hỏi về cho user, chạy `freeze`/`restart`/`cleanup`/`merge-changelog`, ghi `docs/debt.md` và `checkpoints.md`, làm Release. Agent không hỏi user trực tiếp; mỗi agent chỉ đọc/sửa vùng trong `scope.conf`. Ma trận giao việc theo pipeline, song song, bảng review bắt buộc, phạm vi, chế độ vai trò: [orchestration.md](orchestration.md) — **điều phối viên đọc file này trước khi giao việc**.
 
 ## Các bước
 

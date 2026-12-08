@@ -6,6 +6,8 @@
 #   setup.sh/.ps1 của sj96-workflow-setup cài các file này vào ~/.claude/agents, ~/.cursor/agents, ~/.codex/agents.
 #   Mục "## Phạm vi" cuối thân mỗi agent (giữa <!-- scope:begin --> và <!-- scope:end -->) sinh từ
 #   skills/sj96-work-pipeline/scope.conf và ghi lại vào chính file nguồn; frontmatter phải có hook guard-scope.
+#   Mục "## Output theo vai" ngay trước đó (giữa <!-- flow:begin --> và <!-- flow:end -->) sinh từ
+#   skills/sj96-work-pipeline/flow.conf: các dòng bước có người làm = agent; agent không có dòng → không có mục.
 # Model theo tầng lấy từ agents/models.conf. File sinh ra có dòng "Sinh bởi agents-sync" — không sửa tay.
 # description của bản sinh luôn ghi trong nháy kép (escape \ và ") — YAML (cursor/opencode/copilot) lẫn TOML (codex).
 # Mọi dữ liệu in bằng printf '%s\n': dash (/bin/sh của Ubuntu) diễn giải dấu \ trong builtin in chuỗi kiểu cũ.
@@ -114,9 +116,55 @@ function lst(s, kind,   n, x, i, z, item, out) {
 '
 scope="$root/skills/sj96-work-pipeline/scope.conf"
 
+# Mục "Output theo vai" (R26, BR-16): dòng bước của flow.conf (11 cột) gom theo người làm (cột 4). AGENT rỗng = chế độ
+# kiểm: in "ERR <dòng>: ..." cho dòng sai số cột, "WHO <dòng> <người làm>" để sh kiểm agent có file nguồn.
+FLOWBLK='
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function opt(s) { return (s == "-") ? "" : s }
+BEGIN {
+    a = ENVIRON["AGENT"]; n = 0
+    while ((getline l < ENVIRON["FLOW"]) > 0) {
+        ln++; sub(/\r$/, "", l); t = trim(l)
+        if (t == "" || t ~ /^#/ || index(t, "|") == 0) continue
+        k = split(t, c, "|")
+        if (k != 11) { if (a == "") print "ERR " ln ": cần 11 cột, có " k; continue }
+        for (i = 1; i <= 11; i++) c[i] = trim(c[i])
+        if (a == "") { print "WHO " ln " " c[4]; continue }
+        if (c[4] != a) continue
+        s = "- " c[1] " · `" c[3] "`"
+        if (c[5] != "") s = s " (khi " c[5] ")"
+        o = opt(c[8])
+        if (opt(c[9]) != "") o = o (o == "" ? "" : " ") "(template " c[9] ")"
+        if (opt(c[10]) != "") o = (o == "" ? c[10] : o " + " c[10])
+        if (o == "") o = "—"
+        r[++n] = s " → " o " · xong khi " c[11]
+    }
+    if (a == "" || n == 0) exit
+    print "<!-- flow:begin — sinh bởi agents-sync từ sj96-work-pipeline/flow.conf, không sửa tay -->"
+    print "## Output theo vai"
+    print ""
+    print "Bước của bạn trong `sj96-work-pipeline/flow.conf` (`pipeline-check next` in dòng `NEXT` cho từng hồ sơ). Output và handoff tính từ thư mục hồ sơ `docs/features/<slug>/`, template từ `sj96-work-pipeline/`; handoff theo `templates/handoff.md` (≤ 30 dòng, chạy lại thì ghi đè)."
+    print ""
+    for (i = 1; i <= n; i++) print r[i]
+    print "<!-- flow:end -->"
+}
+'
+flow="$root/skills/sj96-work-pipeline/flow.conf"
+FLOWREL=skills/sj96-work-pipeline/flow.conf
+
 mkdir -p "$T/out/$CURREL" "$T/out/$CDXREL" "$T/out/$OCREL" "$T/out/$CPREL" "$T/out/$SRCREL"
 [ -d "$src" ] || { printf '%s\n' "Không có $src" "RESULT: FAIL"; exit 1; }
 [ -f "$scope" ] || err "skills/sj96-work-pipeline/scope.conf: không có — cần bảng phạm vi của agent"
+if [ -f "$flow" ]; then
+    AGENT="" FLOW=$flow awk "$FLOWBLK" < /dev/null > "$T/flowchk"
+    while IFS= read -r l; do
+        case $l in
+            "ERR "*) l=${l#ERR }; err "$FLOWREL:$l" ;;
+            "WHO "*) l=${l#WHO }; w=${l#* }
+                [ -n "$w" ] && [ -f "$src/$w.md" ] || err "$FLOWREL:${l%% *}: người làm '$w' không có trong $SRCREL/" ;;
+        esac
+    done < "$T/flowchk"
+fi
 
 for f in "$src"/*.md; do
     [ -f "$f" ] || continue
@@ -151,10 +199,14 @@ for f in "$src"/*.md; do
             while IFS= read -r l; do err "$rel: ${l#ERR }"; done < "$T/block"; : > "$T/block"
         fi
     fi
-    # Thân = phần viết tay (bỏ mục phạm vi cũ và dòng trống cuối) + mục phạm vi mới; ghi ngược vào nguồn.
-    body "$T/src.md" | awk '/^<!-- scope:begin/ { s = 1 } !s { l[++n] = $0 } /^<!-- scope:end -->/ { s = 0 }
+    : > "$T/flow"
+    [ -f "$flow" ] && AGENT=$name FLOW=$flow awk "$FLOWBLK" < /dev/null > "$T/flow"
+    # Thân = phần viết tay (bỏ mục Output theo vai, mục phạm vi cũ và dòng trống cuối) + mục Output theo vai + mục phạm vi
+    # mới; ghi ngược vào nguồn.
+    body "$T/src.md" | awk '/^<!-- (scope|flow):begin/ { s = 1 } !s { l[++n] = $0 } /^<!-- (scope|flow):end -->/ { s = 0 }
         END { while (n > 0 && l[n] ~ /^[ \t]*$/) n--; for (i = 1; i <= n; i++) print l[i] }' > "$T/body"
     [ -s "$T/body" ] || err "$rel: thân file rỗng (Cursor bỏ qua agent không có thân)"
+    if [ -s "$T/flow" ]; then printf '\n' >> "$T/body"; cat "$T/flow" >> "$T/body"; fi
     if [ -s "$T/block" ]; then printf '\n' >> "$T/body"; cat "$T/block" >> "$T/body"; fi
     { awk 'NR == 1 { print; next } { print } $0 == "---" { exit }' "$T/src.md"; printf '\n'; cat "$T/body"; } > "$T/out/$SRCREL/$base.md"
     grep -q "'''" "$T/body" && err "$rel: thân file không được chứa ''' (phá chuỗi TOML)"

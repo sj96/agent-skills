@@ -25,6 +25,6 @@ Hồ sơ: `docs/features/mig-<slug>/` — cùng bộ file, cùng `pipeline-check
 
 Không làm: chạy trên môi trường thật khi chưa có câu duyệt của lần đó; gộp expand và contract trong một lần triển khai; `DROP`/`TRUNCATE` cùng lần chạy với backfill; migration không rollback được mà không ghi rõ và user duyệt riêng; sửa dữ liệu nguồn trong lúc migrate.
 
-**Review và kế hoạch tổng:** `Pipeline: Migration`. Trước checkpoint: `solution-architect`, `tech-lead`, `qc-manager` (+ `technical-consultant` khi đổi engine/mức Cao; + `ui-ux-engineer` khi đổi UI) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`; pha contract thường là hạng mục sau.
+**Review và kế hoạch tổng:** `Pipeline: Migration`. Trước checkpoint: `reviewer` · lăng kính `solution-architect`, `tech-lead`, `qc-manager` (+ `technical-consultant` khi đổi engine/mức Cao; + `ui-ux-engineer` khi đổi UI) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`; pha contract thường là hạng mục sau.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Migration của bảng "Giao việc theo pipeline".

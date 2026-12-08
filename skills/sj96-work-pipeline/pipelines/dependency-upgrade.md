@@ -21,10 +21,10 @@ Hồ sơ: `docs/features/dep-<slug>/` (vd `dep-spring-boot-3`) — cùng bộ fi
 | — | **Checkpoint** | Bảng phiên bản + breaking change + acceptance + task → user xác nhận → `freeze` |
 | 6–8 | Triển khai, kiểm thử, release | Như Feature; `CHANGELOG.md` mục `### Changed` (vá CVE thêm `### Security`) ghi phiên bản trước → sau và "không đổi hành vi" |
 
-**Chế độ gấp — CVE nghiêm trọng** (CVSS ≥ 9.0, đang bị khai thác, hoặc user nói rõ "gấp"): như hotfix của Sửa lỗi — gộp checkpoint thành 1 tin nhắn ngắn (CVE + advisory, bản vá **nhỏ nhất** có sửa — thường patch/minor gần nhất, breaking change, mức ảnh hưởng hệ thống, scenario) và làm ngay khi user đồng ý. Mức **Nghiêm trọng** thì không gộp. Không bỏ regression, không bỏ lượt chạy cuối. Phần nâng tiếp lên bản mới hơn → `planner` thêm hạng mục; phần làm tắt → điều phối viên ghi `docs/debt.md` có hạn.
+**Chế độ gấp — CVE nghiêm trọng** (CVSS ≥ 9.0, đang bị khai thác, hoặc user nói rõ "gấp"): như hotfix của Sửa lỗi — gộp checkpoint thành 1 tin nhắn ngắn (CVE + advisory, bản vá **nhỏ nhất** có sửa — thường patch/minor gần nhất, breaking change, mức ảnh hưởng hệ thống, scenario) và làm ngay khi user đồng ý. Mức **Nghiêm trọng** thì không gộp. Không bỏ regression, không bỏ lượt chạy cuối. Phần nâng tiếp lên bản mới hơn → `analyst` thêm hạng mục; phần làm tắt → điều phối viên ghi `docs/debt.md` có hạn.
 
 Không làm: nâng "tiện tay" gói ngoài bảng phiên bản; sửa test/scenario cho khớp hành vi mới (hành vi đổi → dừng, báo user, tách Feature); `--force`/`--legacy-peer-deps`/ghi đè resolution để qua lỗi khi chưa ghi lý do và user đồng ý; tắt cảnh báo deprecation thay vì xử lý.
 
-**Review và kế hoạch tổng:** `Pipeline: Nâng cấp`. Trước checkpoint: `tech-lead`, `qc-manager`, `technical-consultant` (+ `solution-architect` khi mức ảnh hưởng Cao trở lên; + `ui-ux-engineer` khi đổi UI) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
+**Review và kế hoạch tổng:** `Pipeline: Nâng cấp`. Trước checkpoint: `reviewer` · lăng kính `tech-lead`, `qc-manager`, `technical-consultant` (+ `solution-architect` khi mức ảnh hưởng Cao trở lên; + `ui-ux-engineer` khi đổi UI) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`. Hạng mục có trong `docs/work-plan.md`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Nâng cấp của bảng "Giao việc theo pipeline".

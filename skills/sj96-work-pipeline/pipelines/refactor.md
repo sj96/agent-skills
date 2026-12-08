@@ -15,6 +15,6 @@ Tài liệu: `docs/features/refactor-<slug>/` — cùng bộ file, cùng `pipeli
 
 Không làm: sửa test/scenario để hợp với cấu trúc mới khi hành vi đổi — hành vi đổi nghĩa là refactor sai.
 
-**Review và kế hoạch tổng:** `analysis.md` mục 2 ghi `Pipeline: Refactor`; mục 6.4 bắt buộc — refactor chính là chỗ đưa kiến trúc về **Phù hợp** cho thay đổi sắp tới (ghi feature đang chờ trong `docs/work-plan.md`). Trước checkpoint: `solution-architect`, `tech-lead`, `qc-manager` (+ `technical-consultant` khi đổi công nghệ/mức Cao) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`.
+**Review và kế hoạch tổng:** `analysis.md` mục 2 ghi `Pipeline: Refactor`; mục 6.4 bắt buộc — refactor chính là chỗ đưa kiến trúc về **Phù hợp** cho thay đổi sắp tới (ghi feature đang chờ trong `docs/work-plan.md`). Trước checkpoint: `reviewer` · lăng kính `solution-architect`, `tech-lead`, `qc-manager` (+ `technical-consultant` khi đổi công nghệ/mức Cao) rồi `reviewer-plan`; trước khi báo xong: `reviewer-done`.
 
 **Giao việc cho agent** (ai làm bước nào, việc nào chạy song song): [orchestration.md](../orchestration.md), hàng Refactor của bảng "Giao việc theo pipeline".

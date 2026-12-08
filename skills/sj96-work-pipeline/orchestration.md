@@ -2,181 +2,210 @@
 
 > Thuộc skill `sj96-work-pipeline` (khung chung ở `SKILL.md`). Đường dẫn `templates/`, `scripts/`, `pipelines/` tính từ thư mục skill.
 
-Session chính là **điều phối viên**: chọn pipeline, giao việc cho agent theo vai trò, gộp kết quả, trình checkpoint, hỏi user, chạy `freeze`/`restart`/`cleanup`/`merge-changelog`, ghi `docs/debt.md` (từ mục "Debt:" trong báo cáo agent), làm Release. Agent làm phần việc của mình rồi trả báo cáo; **agent không hỏi user** (subagent không hỏi được) — câu hỏi đi qua điều phối viên. Điều phối viên không tự làm việc của một vai khi agent của vai đó có sẵn (trừ pipeline Thay đổi nhỏ).
+Session chính là **điều phối viên**: chọn pipeline, chạy `pipeline-check next <feature>` để biết việc kế tiếp, giao cho **một trong 5 agent** (hoặc tự làm khi `next` trả `điều phối viên`), gộp kết quả, trình checkpoint, hỏi user, chạy `freeze`/`restart`/`cleanup`/`merge-changelog`, ghi `docs/debt.md` (từ mục "Debt:" trong báo cáo agent), ghi `docs/features/<slug>/checkpoints.md` ngay sau mỗi checkpoint giữa chừng user duyệt và sau mỗi cổng điều phối viên làm (`chay-that`, `build`, `dang`, `changelog-project`, `don`, `release` — chỉ **thêm** dòng cuối bảng, không sửa dòng cũ), làm Release. Agent làm phần việc của mình rồi trả báo cáo; **agent không hỏi user** — câu hỏi đi qua điều phối viên. Điều phối viên không tự làm việc của một agent khi công cụ có agent đó (trừ pipeline Thay đổi nhỏ và các cổng ghi `điều phối viên` trong `flow.conf`).
 
 ## Agent
 
-| Agent (skill `sj96-workflow-setup`, thư mục `agents/`) | Việc | Model (tầng) |
-|---|---|---|
-| `planner` | kế hoạch tổng `docs/work-plan.md`: hạng mục, thứ tự, phụ thuộc, song song, việc tiếp theo; pipeline Lập kế hoạch (phụ thuộc, rủi ro, `report.md`), chốt phạm vi Release | mạnh |
-| `analyst` | bước 1–3 (ảnh hưởng, thiết kế base), 5 (break task); rà ngược khi fix loop / bắt đầu lại (sau `freeze`: chỉ trả đề xuất); pipeline Phân tích; Sự cố (giảm nhẹ, timeline, root cause); Lập kế hoạch (hạng mục, ước lượng) | mạnh |
-| `test-designer` | bước 4 (acceptance, spec Gauge — sau bước 3); pipeline Thiết kế test; scenario nguồn khi Release của Automation | mạnh |
-| `implementer` | bước 6 — một task code hoặc một lỗi mỗi lần | theo session |
-| `automation-engineer` | task automation (step implementation, khám phá app); pipeline Automation | nhanh |
-| `doc-writer` | task tài liệu; pipeline Tài liệu; postmortem (Sự cố), release notes (Release) trong `report.md`; runbook (Hạ tầng) | theo session |
-| `verifier` | bước 7 — sau mỗi task và lượt chạy cuối; không sửa code; pipeline Kiểm thử (`report.md`), regression của Release | mạnh |
-| `housekeeper` | pipeline Dọn dẹp (skill `sj96-housekeeping`): quét, xoá theo task đã duyệt | nhanh |
-| `reviewer` | cổng **kế hoạch** (`reviews/reviewer-plan.md`) và cổng **hoàn thành** (`reviews/reviewer-done.md`) | mạnh |
-| `solution-architect` | bước 3 — kiến trúc tổng thể (mục 6.4), ADR; review kế hoạch | mạnh |
-| `technical-consultant` | phương án công nghệ, rủi ro; review kế hoạch; pipeline Spike | mạnh |
-| `qc-manager` | review chiến lược test + acceptance | mạnh |
-| `tech-lead` | review task breakdown; review code task lớn/chạm module lõi; pipeline Review (gộp `report.md`) | mạnh |
-| `ui-ux-engineer` | 3.3–3.5 khi đổi UI (quan sát app thật); review trải nghiệm; trích token/trạng thái (UI từ thiết kế); pipeline Thiết kế UI/UX (ghi `docs/design/<slug>/`) | mạnh |
-| `security-auditor` | pipeline Audit bảo mật (quét secret + CVE cục bộ, OWASP/ASVS, phân quyền → `report.md`); review bảo mật khi được giao (Review, Nâng cấp CVE) | mạnh |
+Chỉ **5 agent** làm việc (file `skills/sj96-workflow-setup/agents/`). Review chuyên gia và cổng kế hoạch/hoàn thành do **`reviewer`** với tham số **lăng kính** (playbook `skills/sj96-expert-review/roles/<ID>.md`, ID giữ tên cũ). **Cấm** giao việc sản xuất cho agent ngoài 5 tên trên khi công cụ đã cài bộ skill (kể cả subagent chung không có brief vai).
 
-Cột Model áp dụng cho Claude Code (và mức suy luận của Codex). Cursor: mọi agent `inherit` — model user chọn trong Cursor. OpenCode, Copilot: model của session, trừ khi user ghi vào `models.conf`.
+| Agent | Việc chính | Model (tầng) |
+|---|---|---|
+| `analyst` | Phân tích, bước 3 (6.4 + ADR + bảng ảnh hưởng + mức ảnh hưởng + scenario bị ảnh hưởng **một lượt**), break task; kế hoạch tổng `docs/work-plan.md` (chỉ phiên được giao trong brief); pipeline Phân tích, Lập kế hoạch, Spike; quét dọn dẹp, trích token UI, so phương án công nghệ; Sự cố (điều tra, timeline, root cause); thêm hạng mục từ báo cáo loại B | mạnh |
+| `qc-engineer` | Acceptance, spec Gauge, pipeline Thiết kế test; task automation (step Gauge, khám phá app); scenario nguồn khi Release của Automation | mạnh / nhanh (theo bước) |
+| `implementer` | Một việc nhỏ / lượt (một `T<n>` hoặc một lỗi); throughput = nhiều implementer ∥ cùng đợt | theo session |
+| `verifier` | Kiểm sau mỗi task và lượt chạy cuối; không sửa code sản phẩm; pipeline Kiểm thử (`report.md`) | mạnh |
+| `reviewer` | Cổng **kế hoạch** / **hoàn thành**; mọi review chuyên gia và báo cáo Review/Audit (lăng kính qua brief); quét cục bộ Audit bảo mật | mạnh |
+
+Cột Model áp dụng cho Claude Code (và mức suy luận Codex). Cursor: agent `inherit`. OpenCode, Copilot: model session, trừ khi `models.conf` ghi khác.
 
 ## Giao việc theo pipeline
 
-`∥` = chạy song song (giao trong cùng một lượt). `→` = chờ việc trước xong. ¹ khi `Đổi UI/UX: Có`. ² khi `Công nghệ mới: Có` hoặc mức ảnh hưởng Cao trở lên. ³ khi mức ảnh hưởng Cao trở lên. ⁴ chạy thật: agent chuẩn bị + chạy thử non-prod; **điều phối viên** chạy trên môi trường thật ngay sau khi user duyệt từng lần, ghi `prod-runs.md`.
+`∥` = song song (giao cùng lượt). `→` = chờ xong. ¹ `Đổi UI/UX: Có`. ² `Công nghệ mới: Có` hoặc so phương án song song. ³ mức ảnh hưởng Cao trở lên (lăng kính bổ sung / mỗi lăng kính một phiên — BR-3). ⁴ chạy thật: agent chuẩn bị non-prod; **điều phối viên** chạy môi trường thật sau khi user duyệt từng lần, ghi `prod-runs.md` và dòng `checkpoints.md` tương ứng.
 
-| Pipeline | Phân tích (1–2) | Kiến trúc, acceptance, task (3–5) | Triển khai + kiểm (6–7) | Cổng xong |
+| Pipeline | Phân tích (1–2) | Acceptance + task (3–5) | Triển khai + kiểm (6–7) | Cổng xong |
 |---|---|---|---|---|
-| Feature | `analyst` ∥ `ui-ux-engineer`¹ ∥ `technical-consultant`² → `analyst` gộp | `solution-architect` (6.4) ∥ `analyst` (bước 3: bảng ảnh hưởng, mức ảnh hưởng, scenario hiện có bị ảnh hưởng) → `test-designer` (acceptance + spec) → `analyst` (base theo 6.4 + break task) | theo task: `implementer` / `automation-engineer` / `doc-writer`; mỗi task xong → `verifier` ∥ `tech-lead` (task lớn/lõi) | `verifier` lượt cuối → `reviewer` |
-| Sửa lỗi | `analyst` (tiếp nhận, luồng lỗi mục 4) → `implementer` (unit test tái hiện, ghi `changelog/T1.md`) hoặc `test-designer` (scenario Gauge tái hiện) — không song song: cần luồng lỗi trước | `analyst` (root cause, bảng ảnh hưởng, mức ảnh hưởng) → `solution-architect`³ ∥ `test-designer` (scenario lỗi + regression) → `analyst` (task; test tái hiện nằm trong Output của `T1`) | `implementer` → `verifier` | `verifier` → `reviewer` |
-| Refactor | `analyst` ∥ `technical-consultant`² | `solution-architect` (6.4) ∥ `analyst` (bước 3: bảng ảnh hưởng, mức ảnh hưởng) → `test-designer` (regression) → `analyst` (base + break task); task "test cho hành vi hiện tại" đứng đầu | như Feature | như Feature |
-| Automation | `analyst` ∥ `automation-engineer` (khám phá, `exploration-*.md`) | `test-designer` (spec, expected nguyên gốc) → `analyst` (task theo màn/endpoint) | `automation-engineer` theo task; mobile: một thiết bị — một agent | `verifier` → `reviewer`; Release: `test-designer` cho scenario nguồn trỏ sang spec (nguồn là `acceptance.md` đã đóng băng của feature khác → không sửa, truy vết nằm ở `acceptance.md` của hồ sơ automation) |
-| Thiết kế test | luôn mở hồ sơ `docs/features/test-<slug>/` (chứa `reviews/`); `analyst` (khi chưa có `analysis.md`) | `test-designer` (bảng độ phủ → scenario; chia theo module ∥ khi lớn — mỗi agent một file module + một dải TS-id riêng do điều phối viên cấp) | — | `qc-manager` (`reviews/qc-manager.md` trong hồ sơ) |
-| Tài liệu | `analyst` (người đọc, nguồn) | `doc-writer` (dàn ý) → `test-designer` (acceptance: scenario review) → `analyst` (task theo mục) → `reviewer-plan` → `verify --stage plan` → checkpoint → `freeze` | `doc-writer` theo mục ∥ → `verifier` (lint, scenario review) | `reviewer` (`reviewer-done`; khuyến nghị thêm `solution-architect` cho ADR/kiến trúc — script không bắt) |
-| Spike | `technical-consultant` (mỗi phương án một agent ∥ khi ≥ 3 phương án, mỗi agent một file `docs/spikes/<yyyymmdd>-<slug>/option-<n>.md`) ∥ `solution-architect` (câu hỏi kiến trúc, `…/solution-architect.md`) → điều phối viên gộp kết luận `docs/spikes/<yyyymmdd>-<slug>.md` | — | — | user |
-| Dọn dẹp | `housekeeper` quét (chia theo nhóm ∥: code, dependency, asset, tài liệu/Gauge — mỗi nhóm một file `docs/housekeeping/<yyyymmdd>-report-<nhóm>.md`) → điều phối viên gộp → user duyệt danh sách (checkpoint 1) → điều phối viên ghi `-approved.txt` | `analyst` (analysis, mức ảnh hưởng) → `test-designer` (acceptance tối thiểu) → `analyst` (task theo nhóm) → `tech-lead` → `reviewer-plan` → `verify --stage plan` → checkpoint 2 → `freeze` | `housekeeper` xoá theo nhóm (mỗi nhóm một task), tuần tự (mỗi nhóm build + test) → `verifier` | `verifier` → `reviewer` (`reviewer-done`) |
-| Nâng cấp | `analyst` (bảng phiên bản, breaking change từ changelog/migration guide/CVE) ∥ `technical-consultant` (đọc nguồn chính thức, rủi ro) | `solution-architect`³ (6.4) ∥ `analyst` (bước 3: bảng ảnh hưởng, mức ảnh hưởng) → `test-designer` (regression) → `analyst` (task theo từng major; task baseline đứng đầu) | `implementer` theo task → `verifier` ∥ `tech-lead` | `verifier` → `reviewer`; CVE gấp: như hotfix |
-| Migration | `analyst` (số đếm, consumer, cửa sổ downtime) ∥ `technical-consultant`² | `solution-architect` (6.4, expand → migrate → contract) ∥ `analyst` (bước 3) → `test-designer` (đối soát, idempotent, rollback trên bản sao) → `analyst` (task theo pha) | `implementer` theo pha, chạy thử non-prod → `verifier` (lượt cuối trên bản sao) → điều phối viên chạy thật⁴ | `verifier` (`verify --stage done` kiểm `prod-runs.md`) → `reviewer` |
-| Hạ tầng | `analyst` (hiện trạng bằng `plan`/cấu hình thật) ∥ `technical-consultant`² | `solution-architect` (6.4) ∥ `analyst` (bước 3) → `test-designer` (plan, smoke, rollback non-prod) → `analyst` (task) | `implementer` (IaC, `plan`/`apply` non-prod) ∥ `doc-writer` (runbook) → `verifier` → điều phối viên chạy thật⁴ | `verifier` (`verify --stage done` kiểm `prod-runs.md`) → `reviewer` |
-| Gỡ tính năng | `analyst` (lượng dùng theo consumer, đường thay thế) ∥ `ui-ux-engineer`¹ | `solution-architect` (6.4) ∥ `analyst` (bước 3, lịch gỡ) → `test-designer` (410/thông báo, regression consumer, rollback flag) → `analyst` (task: thông báo → flag → xoá) | `implementer` (xoá: 2 bằng chứng) → `verifier` ∥ `tech-lead` | `verifier` → `reviewer` |
-| Hiệu năng | `analyst` (mục tiêu số, baseline ≥ 3 lần) ∥ `technical-consultant`² | `solution-architect` (6.4, profiling → điểm nóng) ∥ `analyst` (bước 3) → `test-designer` (scenario đo + regression) → `analyst` (mỗi tối ưu một task) | `implementer` (đo sau mỗi task) → `verifier`; test tải chỉ khi user đồng ý | `verifier` (đo 3 lần) → `reviewer` |
-| Sửa dữ liệu | `analyst` (truy vấn bản ghi sai + số đếm, root cause → `planner` thêm hạng mục Sửa lỗi) | `solution-architect`³ ∥ `analyst` (bước 3) → `test-designer` (dry-run, đối soát, idempotent, rollback trên bản sao) → `analyst` (task: script, đối soát, rollback) | `implementer` (script, chạy thử bản sao) → `verifier` → điều phối viên chạy thật⁴ (dry-run → ghi → đối soát, mỗi lần một câu duyệt) | `verifier` (`verify --stage done` kiểm `prod-runs.md`) → `reviewer` |
-| UI từ thiết kế | `analyst` ∥ `ui-ux-engineer` (trích token, trạng thái, breakpoint từ Figma/ảnh/URL) → `analyst` gộp | `analyst` (bước 3: component có sẵn, bảng ảnh hưởng) → `test-designer` (so screenshot theo ngưỡng, trạng thái trống/đang tải/lỗi, responsive, a11y) → `analyst` (task theo màn) | `implementer` / `automation-engineer` (snapshot test) → `verifier` ∥ `ui-ux-engineer` (kết quả trên thiết bị) | `verifier` → `reviewer` |
-| Thiết kế UI/UX | `analyst` ∥ `ui-ux-engineer` (quan sát app thật) → `analyst` gộp | `ui-ux-engineer` (màn × trạng thái, token) → `test-designer` (scenario review thử prototype) → `analyst` (task theo luồng/màn) | `ui-ux-engineer` (`docs/design/<slug>/spec.md` + `prototype/index.html`; ghi `changelog/T<n>.md` của task) → `verifier` (mở prototype, scenario review) | `verifier` → `reviewer`; review kế hoạch: phiên `ui-ux-engineer` khác phiên thiết kế ∥ `tech-lead` (khả thi khi triển khai) ∥ `qc-manager` (kiểm thử được) |
-| Thay đổi nhỏ | session chính làm trực tiếp, không agent | | | |
+| **Khởi tạo** | điều phối viên (`sj96-project-init`) | `analyst` chỉ khi quét gap → `docs/init-gap-report.md` | — | có `docs/pipeline.conf` |
+| Feature | `analyst` ∥ `so-phuong-an`² → gộp | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) | task: `implementer` / `qc-engineer`; mỗi task xong → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` lượt cuối → `reviewer` |
+| Sửa lỗi | `analyst` → `implementer` hoặc `qc-engineer` (tái hiện, không ∥ tiếp nhận) | `analyst` (root cause + phạm vi) → `qc-engineer` → `analyst` (task; T1 = test tái hiện) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi task lớn/lõi | `verifier` → `reviewer` |
+| Refactor | `analyst` ∥ `so-phuong-an`² | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` lượt cuối → `reviewer` |
+| Automation | `analyst` ∥ `qc-engineer` (khám phá) | `qc-engineer` → `analyst` (task) | `qc-engineer`; mobile: một thiết bị — một agent | `verifier` → `reviewer` |
+| Thiết kế test | hồ sơ `docs/features/test-<slug>/`; `analyst` nếu chưa có `analysis.md` | `qc-engineer` (chia ∥ theo module, mỗi agent một file + dải TS-id) | — | `reviewer` · lăng kính `qc-manager` |
+| Tài liệu | `analyst` | `implementer` (dàn ý) → `qc-engineer` (acceptance review) → `analyst` (task) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | `implementer` → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` → `reviewer` |
+| Spike | `analyst` (mỗi phương án một phiên ∥, `option-<n>.md`; câu hỏi kiến trúc — file `docs/spikes/.../solution-architect.md`) → điều phối viên gộp | — | — | user |
+| Dọn dẹp | `analyst` quét (nhóm ∥, `report-<nhóm>.md`) → điều phối viên gộp → user duyệt → `-approved.txt` | `analyst` → `qc-engineer` → `analyst` (task) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer` xoá theo nhóm; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` → `reviewer` |
+| Nâng cấp | `analyst` ∥ đọc nguồn chính thức | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` → `reviewer` |
+| Migration | `analyst` | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; `implementer` chạy thử → `verifier` → điều phối viên chạy thật⁴ | `verifier` → `reviewer` |
+| Hạ tầng | `analyst` | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer` (IaC ∥ runbook) → `verifier` → chạy thật⁴ | `verifier` → `reviewer` |
+| Gỡ tính năng | `analyst` ∥ quan sát UX¹ | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` → `reviewer` |
+| Hiệu năng | `analyst` (baseline) | `analyst` (3, một lượt) → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; mỗi task → `verifier` ∥ `reviewer` · lăng kính `tech-lead` khi `Review code: Có` | `verifier` → `reviewer` |
+| Sửa dữ liệu | `analyst` (+ `analyst` thêm hạng mục Sửa lỗi vào kế hoạch) | `analyst` (3, một lượt)³ → `qc-engineer` → `analyst` (5) → `reviewer` → `reviewer-plan` → `verify --stage plan` → `freeze` | task: `implementer` / `qc-engineer`; `implementer` → `verifier` → chạy thật⁴ | `verifier` → `reviewer` |
+| UI từ thiết kế | `analyst` ∥ `analyst` (trích token) | `analyst` (bước 3) → `qc-engineer` → `analyst` | `implementer` / `qc-engineer` → `verifier` ∥ `reviewer` · lăng kính `ui-ux-engineer` | `verifier` → `reviewer` |
+| Thiết kế UI/UX | `analyst` ∥ quan sát app¹ | `analyst` (màn × trạng thái) → `qc-engineer` → `analyst` | `implementer` (`spec` + prototype) → `verifier` | `verifier` → `reviewer` |
+| Thay đổi nhỏ | session chính làm trực tiếp | | | |
 
-**Pipeline báo cáo (loại B)** — không acceptance/`freeze`; hồ sơ nhẹ (`analysis.md` mục 1–3, `report.md`), cổng `reviewer-done` → `pipeline-check verify <feature> --stage report`:
+**Pipeline báo cáo (loại B)** — `analysis.md` mục 1–3 + `report.md`; cổng `reviewer-done` → `verify --stage report`:
 
 | Pipeline | Thu thập / điều tra | Viết `report.md` | Cổng xong |
 |---|---|---|---|
-| Sự cố | `analyst` (đề xuất giảm nhẹ → user duyệt từng biện pháp → điều phối viên thực hiện; rồi timeline, giả thuyết → kiểm, root cause) | `doc-writer` (postmortem không đổ lỗi; Action items → `planner` thêm hạng mục Sửa lỗi/Sửa dữ liệu) | `reviewer` → user |
-| Release | `planner` (chốt phạm vi: hạng mục `Xong`) → `verifier` ∥ `automation-engineer` (regression tổng trên build ứng viên) | `verifier` (Regression) → `doc-writer` (release notes, phần còn lại); điều phối viên: Go/No-go của user, triển khai + theo dõi + rollback⁴ (`prod-runs.md`) | `reviewer` (`--stage report` kiểm `prod-runs.md`) |
-| Phân tích | `analyst` ∥ `ui-ux-engineer`¹ ∥ `technical-consultant`² → `solution-architect` (6.4 khi chạm kiến trúc) | — (`analysis.md` đủ mục 1–13 của `analyst` là đầu ra) | `reviewer` |
-| Review | điều phối viên chốt phạm vi PR/branch + vai → `tech-lead` ∥ `qc-manager` / `solution-architect` / `ui-ux-engineer` / `security-auditor` theo phạm vi (mỗi vai `reviews/<vai>.md`) | `tech-lead` (gộp, Kết luận) | `reviewer` → user xác nhận → điều phối viên đăng comment lên PR |
-| Kiểm thử | điều phối viên chốt build + bộ scenario → `verifier` ∥ `automation-engineer` (mỗi thiết bị một agent) | `verifier` (Severity × Area, lỗi → `planner` thêm hạng mục Sửa lỗi) | `reviewer` |
-| Audit bảo mật | `security-auditor` (quét secret + CVE cục bộ ∥ đọc code theo rủi ro + phân quyền; S1 → báo ngay) | `security-auditor` | `reviewer` |
-| Lập kế hoạch | `analyst` (hạng mục, ước lượng có căn cứ) ∥ `technical-consultant` (khi cần spike) → `planner` (phụ thuộc, rủi ro) | `planner` (+ `analyst`) → user duyệt → `planner` cập nhật `docs/work-plan.md` | `reviewer` |
+| Sự cố | `analyst` (giảm nhẹ → user; timeline, root cause) | `analyst` (Timeline, Root cause) → `implementer` (postmortem) | `reviewer` → user |
+| Release | `analyst` (chốt phạm vi `Xong`) → `verifier` ∥ `qc-engineer` (regression) | `verifier` (Regression) → `implementer` (release notes); điều phối viên Go/No-go, triển khai⁴ | `reviewer` |
+| Phân tích | `analyst` ∥ quan sát¹ ∥ so phương án² → `analyst` (6.4 khi cần) | — (`analysis.md` đủ mục 1–13) | `reviewer` |
+| Review | `analyst` (1–3) ∥ điều phối viên chốt phạm vi → `reviewer` · lăng kính theo phạm vi ∥ | `reviewer` · lăng kính `tech-lead` (gộp, Kết luận) | `reviewer` → user xác nhận comment → điều phối viên đăng PR |
+| Kiểm thử | điều phối viên chốt build → `verifier` ∥ `qc-engineer` | `verifier` (Severity × Area) | `reviewer` |
+| Audit bảo mật | `reviewer` · lăng kính `security-auditor` (quét ∥ đọc code; S1 → báo ngay) | `reviewer` · lăng kính `security-auditor` | `reviewer` |
+| Lập kế hoạch | `analyst` (hạng mục, ước lượng) ∥ spike khi cần | `analyst` (toàn bộ `report.md`) → user duyệt → cập nhật `docs/work-plan.md` | `reviewer` |
 
-Review kế hoạch (mọi pipeline có acceptance): mọi chuyên gia bắt buộc **∥** → sửa S1/S2 theo chủ file **∥** (S2 muốn để lại → xin user chấp nhận **trước** `reviewer-plan`, gộp với câu hỏi khác một lượt) → review lại **chỉ** vai có phát hiện → `reviewer` (`reviewer-plan`) → `verify --stage plan` → checkpoint 2 → `freeze`. Phản hồi của user ở checkpoint làm đổi file kế hoạch → chủ file sửa → `reviewer` soát lại phần đổi (cập nhật `reviewer-plan`; vai chuyên gia có phần bị đổi soát lại) → `verify --stage plan` → `freeze` — `reviewer-plan` cũ hơn file kế hoạch thì `freeze` FAIL. `planner` được gọi khi nhận việc (∥ với phân tích), sau mỗi checkpoint/cổng, khi bị chặn, khi xong.
+Ma trận trên khớp **hai chiều** với `flow.conf` (người làm ∈ 5 agent; lăng kính không tính vào tập agent làm việc của pipeline).
+
+Review kế hoạch (pipeline có acceptance): mọi lăng kính bắt buộc **∥** (một phiên `reviewer` khi mức < Cao; mỗi lăng kính một phiên ∥ khi ≥ Cao) → sửa S1/S2 theo chủ file **∥** (S2 để lại → user chấp nhận **trước** `reviewer-plan`) → review lại **chỉ** lăng kính có phát hiện → `reviewer` (`reviewer-plan`) → `verify --stage plan` → checkpoint 2 → `freeze`. phản hồi user ở checkpoint đổi file kế hoạch → chủ file sửa → `reviewer` soát (`reviewer-plan` cập nhật) → `verify --stage plan` → `freeze` — `reviewer-plan` cũ hơn file kế hoạch thì `freeze` FAIL. **`analyst`** cập nhật `docs/work-plan.md` khi brief có "kế hoạch tổng" (sau checkpoint/cổng, bị chặn, xong hạng mục).
 
 ## Song song
 
-1. **Giao mọi việc sẵn sàng cùng lúc, không giới hạn số agent** — nhiều lời gọi agent trong **một** tin nhắn (Claude Code: nhiều tool call `Agent`; chạy nền khi điều phối viên còn việc khác). Không gọi từng agent rồi ngồi chờ khi việc kế tiếp không phụ thuộc nó.
-2. **Chỉ chờ đúng thứ cần:** việc bắt đầu ngay khi phụ thuộc của nó xong, không chờ cả đợt/cả giai đoạn.
-3. **Tài nguyên độc quyền chạy lần lượt:** một thiết bị mobile — một agent; tài khoản/dữ liệu test dùng chung không cô lập được — một agent. Còn lại không xếp hàng.
-4. **Mỗi file một chủ khi chạy song song:**
+**Nguyên tắc triển khai:** **một `implementer` = một việc nhỏ (một `T<n>`)** — không gom nhiều file/thay đổi lớn vào một lượt. **Tối ưu thời gian** bằng **nhiều implementer** cùng đợt (`Giao ngay:` / `waves`), không bằng một implementer làm dài. `analyst` tách kế hoạch đủ nhỏ; điều phối viên spawn đủ số agent trong đợt.
+
+1. **Giao mọi việc `next` in cùng lúc** — nhiều lời gọi agent trong một tin nhắn; không chờ tuần tự khi không phụ thuộc.
+2. **Chỉ chờ đúng phụ thuộc:** `waves` + `next` quyết đợt task sau `freeze`.
+3. **Tài nguyên độc quyền:** một thiết bị mobile — một agent; tài khoản/dữ liệu test chung — một agent.
+4. **Mỗi file một chủ khi ∥:**
 
 | File | Ai ghi |
 |---|---|
-| `changelog/T<n>.md` | agent làm task T<n> — **không** ghi `changelog.md`; điều phối viên chạy `merge-changelog` trước lượt chạy cuối (`verify --stage done` báo nếu còn file chưa gộp) |
-| `analysis.md` | `analyst`; mục 6.4 — `solution-architect` (chạy song song với analyst bước 3: chỉ sửa mục 6.4). Sau `freeze`: điều phối viên (analyst rà ngược chỉ trả đề xuất) |
-| `tasks.md` | `analyst` (bước 5, trước `freeze`); sau `freeze`: điều phối viên (trạng thái, lịch sử lỗi, mục Phát sinh từ báo cáo agent, đề xuất rà ngược của `analyst`) và `verifier` lượt cuối (Kết quả acceptance — chạy một mình) |
-| `docs/debt.md` | điều phối viên — agent trả mục "Debt:" (vị trí, rule, mức, xử lý, hạn đề xuất) trong báo cáo, không tự ghi |
-| `reviews/<vai>.md` | chuyên gia của vai đó |
-| `docs/work-plan.md` | `planner` |
-| `report.md` (loại B) | theo pipeline: Sự cố — `analyst` (Timeline, Root cause) rồi `doc-writer` (postmortem); Release — `verifier` (Regression) rồi `doc-writer`; Review — `tech-lead`; Kiểm thử — `verifier`; Audit bảo mật — `security-auditor`; Lập kế hoạch — `analyst` rồi `planner`; hai agent không ghi cùng lúc; Go/No-go và câu duyệt: điều phối viên |
-| `prod-runs.md` | **chỉ điều phối viên** (không agent nào có quyền) — một dòng mỗi lần chạy trên môi trường thật, ngay sau khi user duyệt lần đó |
-| `docs/design/<slug>/` | `ui-ux-engineer` (`spec.md`, `prototype/`, wireframe) |
-| `docs/spikes/<yyyymmdd>-<slug>/option-<n>.md` (hoặc `<vai>.md`) | agent spike được giao file đó; file kết luận `docs/spikes/<yyyymmdd>-<slug>.md`: điều phối viên |
-| `docs/housekeeping/<yyyymmdd>-report-<nhóm>.md` | `housekeeper` quét nhóm đó; bản gộp `<yyyymmdd>-report.md` và `-approved.txt`: điều phối viên |
-| `test-scenarios.md` khi chia ∥ (Thiết kế test) | mỗi `test-designer` một file module, một dải TS-id do điều phối viên cấp |
-| file trong bảng Output của task | agent làm task đó; hai task chung file không chạy cùng lúc (`waves` xếp đợt sau) |
+| `changelog/T<n>.md` | agent task T<n>; điều phối viên `merge-changelog` trước lượt cuối |
+| `analysis.md` | `analyst` (6.4 trong cùng lượt bước 3); sau `freeze`: điều phối viên (analyst rà ngược chỉ đề xuất) |
+| `tasks.md` | `analyst` (bước 5); sau `freeze`: điều phối viên + `verifier` (Kết quả acceptance) |
+| `docs/debt.md` | điều phối viên — agent trả "Debt:" trong báo cáo |
+| `reviews/<ID>.md` | `reviewer` (lăng kính `<ID>`) |
+| `reviews/reviewer-plan.md`, `reviewer-done.md` | `reviewer` |
+| `docs/work-plan.md` | `analyst` (chỉ phiên được giao kế hoạch tổng) |
+| `docs/features/<slug>/checkpoints.md` | **chỉ điều phối viên** — thêm dòng cuối sau mỗi duyệt (R32) |
+| `report.md` (loại B) | Sự cố: `analyst` rồi `implementer`; Release: `verifier` rồi `implementer`; Review/Audit: `reviewer`; Kiểm thử: `verifier`; Lập kế hoạch: `analyst` |
+| `prod-runs.md` | **chỉ điều phối viên** |
+| `docs/design/<slug>/` | `implementer` |
+| `docs/spikes/.../option-<n>.md`, `docs/spikes/.../solution-architect.md` | `analyst` (spike); kết luận gộp: điều phối viên |
+| `docs/housekeeping/<yyyymmdd>-report-<nhóm>.md` | `analyst` (quét); `-approved.txt` + gộp: điều phối viên |
+| `handoff/*.md` | agent chủ bước (5 agent) |
+| Output của task | agent task đó; `waves` tách task chung file |
 
-**Đồ thị trước triển khai (Feature; pipeline khác lấy phần tương ứng theo bảng trên):**
+**Đồ thị trước triển khai (Feature; `Đổi UI/UX: Không`, `Công nghệ mới: Không`, mức < Cao):**
 
 ```text
-nhận việc ─┬─ planner
-           ├─ analyst (1–2) ─────────────┐
-           ├─ ui-ux-engineer¹ (3.3–3.5) ─┼─→ analyst gộp → checkpoint 1
-           └─ technical-consultant² ─────┘
-checkpoint 1 ─┬─ solution-architect (6.4) ──────────────────────────────────────────────────────┬─→ analyst (base theo 6.4 + break task)
-              └─ analyst (3: bảng ảnh hưởng, mức ảnh hưởng) → test-designer (acceptance + spec) ┘
-              6.4 = Cần thiết kế lại → dừng nhánh, planner thêm refactor tiền đề
-break task ─→ chuyên gia ∥ → sửa ∥ (S2 để lại → user chấp nhận) → reviewer-plan → verify --stage plan → checkpoint 2 → freeze
-checkpoint 2 có phản hồi đổi file kế hoạch → chủ file sửa → reviewer-plan cập nhật (soát phần đổi) → verify --stage plan → freeze
+nhận việc ─ analyst (1–2) ─────────────────────────────→ checkpoint 1
+checkpoint 1 ─ analyst (3: 6.4 + ảnh hưởng + mức một lượt)
+            → qc-engineer (acceptance + spec)
+            → analyst (5: break task)
+            → reviewer (mọi lăng kính bắt buộc, một phiên)
+            → reviewer-plan → verify --stage plan → checkpoint 2 → freeze
 ```
+→ **5 lời gọi agent** tới checkpoint 2 (1 kickoff + 4 sau checkpoint 1). Có `Công nghệ mới: Có`: tối đa thêm một phiên `analyst` `so-phuong-an` song song kickoff. 6.4 = Cần thiết kế lại → `analyst` (kế hoạch tổng) thêm hạng mục refactor tiền đề, dừng nhánh feature.
 
-**Vòng triển khai (sau `freeze`, tự chạy tới khi xong):**
+**Vòng triển khai (sau `freeze`):**
 
 ```text
 lặp:
-  pipeline-check waves <feature>        → "Giao ngay: T…" (đợt 1 trừ task đang chạy)
-  đặt các task đó `doing` trong tasks.md → giao tất cả trong một lượt
-  mỗi khi một agent trả về:
-    ghi trạng thái + lịch sử lỗi vào tasks.md
-    verifier (task đó) ∥ tech-lead (task lớn/lõi) ∥ chạy lại waves → giao ngay task mới sẵn sàng
-    verifier FAIL → giao lại agent đã làm kèm nguyên báo cáo lỗi (task giữ `doing`)
-    verifier PASS → `done`  (task phụ thuộc chỉ bắt đầu sau `done`)
-    agent báo "dừng fix loop" → `blocked (…)`, analyst rà ngược (chỉ trả đề xuất; điều phối viên ghi tasks.md/analysis.md); task khác vẫn chạy
-hết task → merge-changelog → verifier lượt cuối (verify --stage done: chỉ còn lỗi thiếu reviewer-done) → reviewer-done → điều phối viên chạy lại verify --stage done → Release
+  pipeline-check next <feature>        → dòng NEXT (brief trích nguyên văn)
+  pipeline-check waves <feature>       → "Giao ngay: T…"
+  giao mọi NEXT/waves sẵn sàng cùng lúc; task → `doing`
+  mỗi agent trả về:
+    điều phối viên ghi tasks.md
+    verifier (task) ∥ reviewer · lăng kính tech-lead (Review code: Có) ∥ waves/next → giao tiếp
+    verifier FAIL → giao lại agent làm; PASS → `done`
+    "dừng fix loop" → `blocked`, analyst đề xuất rà ngược
+hết task → merge-changelog → verifier lượt cuối → reviewer-done → Release
 ```
 
-`waves` dựa vào cột `Phụ thuộc` và bảng Output (đường dẫn trong backtick) của từng task: task `blocked` và mọi task phụ thuộc nó được liệt kê riêng, không chặn phần còn lại. Task chung file với task đang chạy → đợt sau (không chạy cùng lúc).
+**Chỉ quay về user khi:** agent có câu hỏi; duyệt từng lần **môi trường thật** (Migration, Hạ tầng, Sửa dữ liệu, Release, giảm nhẹ Sự cố); rủi ro S2 cần chấp nhận (trước `reviewer-plan`); BLOCKED; S1; tăng phạm vi; scenario không thể đạt; chọn thiết bị; xong.
 
-Kiểm sau một task khi task khác đang chạy: `verifier` chỉ tính lỗi lint/unit test thuộc file của task đó (bảng Output); lỗi ở file của task khác ghi "ngoài task" — lượt chạy cuối bắt tất cả.
+### Giao batch implementer (sau `freeze`)
 
-**Chỉ quay về user khi:** agent có câu hỏi; duyệt từng lần chạy trên môi trường thật (Migration, Hạ tầng, Sửa dữ liệu, Release, giảm nhẹ Sự cố — không gộp); rủi ro S2 cần user chấp nhận (trước `reviewer-plan`, gộp với câu hỏi checkpoint); BLOCKED (môi trường, thiết bị, quyền) mà không còn task nào chạy được; vi phạm S1; phát sinh làm tăng phạm vi; lỗi thiết kế hoặc scenario không thể đạt; chọn thiết bị khi có nhiều thiết bị; xong.
+Điều phối viên **không đoán** task nào chạy ∥ — đọc `tasks.md` mục **`## Đợt triển khai (waves)`** và xác nhận với `pipeline-check waves <feature>` (`Giao ngay:`).
+
+1. Mọi `T<n>` trong `Giao ngay:` (và mọi dòng `NEXT` tương ứng từ `next`) → **cùng một lượt giao** (nhiều agent trong một tin nhắn khi IDE cho phép).
+2. **Một brief / một agent / một task** — task đủ nhỏ (`steps/5-break-task.md` “Lượt implementer”); task M / nhiều file → tách trước spawn. Brief: dòng `NEXT`, repo, `### T<n>`, `handoff/`; ghi “∥ T… — chỉ sửa Output của T<n>”.
+4. Đặt task → `doing` khi giao; sau khi agent trả về → `verifier` (∥ `reviewer` lăng kính `tech-lead` khi `Review code: Có`) **từng** `T<n>`; PASS → `done` rồi chạy lại `waves`/`next`.
+5. IDE không spawn song song (xem **Theo công cụ**): vẫn giữ brief batch sẵn; chạy lần lượt trong đúng đợt, không chen task đợt sau.
+
+**Vì sao hay chỉ 1 implementer chạy (checklist điều phối viên):**
+
+| Triệu chứng | Nguyên nhân | Việc làm |
+|---|---|---|
+| `Giao ngay:` / `BATCH:` chỉ **1** | Phụ thuộc `T<n>` dây chuyền, chung file Output, hoặc hot file | `analyst` tách file, phụ thuộc `—` khi không cần artefact; chạy lại `waves` |
+| `BATCH: N` nhưng chỉ spawn 1 agent | Chỉ copy dòng `NEXT` đầu; hoặc chờ T1 `done` mới `next` | Một tin **N brief** (hoặc N subagent); đặt **cả** T trong `Giao ngay:` → `doing` **cùng lúc**; `next` phải có `RESULT next: N việc` (N ≥ số implementer đợt) |
+| Luôn thấy `verify-T<n>` trước T tiếp | Đúng flow **sau** handoff — không có nghĩa chỉ được 1 implementer | **Trước** handoff: vẫn phải đã giao đủ implementer của đợt |
+
+**Thứ tự đúng một đợt:** `waves` → đọc `BATCH:` → `next` → giao **hết** implementer của đợt → khi từng T có `handoff/T<n>.md` → `verifier` (và review nếu có) **từng** T → `done` → `waves` lại.
+
+**Mẫu brief (rút gọn):**
+
+```text
+Vai: implementer · Task: T14
+NEXT (dán từ pipeline-check next …)
+Đọc: docs/features/<slug>/tasks.md ### T14; handoff/T13.md (nếu có)
+∥ cùng đợt: T13, T15 — chỉ sửa file trong bảng Output của T14
+Done khi: theo checklist task + handoff/T14.md
+```
 
 ## Review kế hoạch bắt buộc
 
-Theo `analysis.md` mục 2 (`Pipeline`, `Đổi UI/UX`, `Công nghệ mới`) và mức ảnh hưởng mục 7; script tính danh sách và kiểm. Mức ảnh hưởng hệ thống (mục 7) bắt buộc với Sửa lỗi, Refactor, Nâng cấp, Migration, Hạ tầng, Gỡ tính năng, Sửa dữ liệu:
+Theo `analysis.md` mục 2 và mức ảnh hưởng mục 7; `pipeline-check` tính danh sách lăng kính (`need_reviews`). Cột **Chuyên gia** = phiên `reviewer` với `Lăng kính:` tương ứng (file `reviews/<ID>.md`).
 
-| Điều kiện | Chuyên gia |
+| Điều kiện | Lăng kính (reviewer) |
 |---|---|
-| Pipeline Feature, Refactor | `solution-architect`, `tech-lead`, `qc-manager` |
-| Pipeline Sửa lỗi | `tech-lead`, `qc-manager` (+ `solution-architect` khi mức ảnh hưởng Cao trở lên) |
-| Pipeline Automation | `tech-lead`, `qc-manager` |
-| Pipeline Thiết kế test | `qc-manager` |
-| Pipeline Dọn dẹp | `tech-lead` |
-| Pipeline Tài liệu | — (khuyến nghị `solution-architect` khi tài liệu kiến trúc/ADR — script không bắt) |
-| Pipeline Nâng cấp | `tech-lead`, `qc-manager`, `technical-consultant` (+ `solution-architect` khi mức ảnh hưởng Cao trở lên) |
-| Pipeline Migration | `solution-architect`, `tech-lead`, `qc-manager` |
-| Pipeline Hạ tầng | `tech-lead`, `solution-architect` |
-| Pipeline Gỡ tính năng | `solution-architect`, `tech-lead`, `qc-manager` |
-| Pipeline Hiệu năng | `tech-lead`, `solution-architect`, `qc-manager` |
-| Pipeline Sửa dữ liệu | `tech-lead`, `qc-manager` |
-| Pipeline UI từ thiết kế | `ui-ux-engineer`, `tech-lead`, `qc-manager` |
-| Pipeline Thiết kế UI/UX | `ui-ux-engineer`, `tech-lead`, `qc-manager` |
-| Pipeline loại B (Sự cố, Release, Phân tích, Review, Kiểm thử, Audit bảo mật, Lập kế hoạch) | — không review kế hoạch; chỉ cổng `reviewer-done` (mới hơn `report.md` / `analysis.md`) |
-| `Đổi UI/UX: Có` | + `ui-ux-engineer` |
-| `Công nghệ mới: Có` hoặc mức ảnh hưởng Cao trở lên | + `technical-consultant` |
-| Mọi pipeline có acceptance | + `reviewer` (`reviewer-plan`, rồi `reviewer-done` trước khi báo xong) |
+| Pipeline Feature, Refactor | lăng kính `solution-architect`, `tech-lead`, `qc-manager` |
+| Pipeline Sửa lỗi | lăng kính `tech-lead`, `qc-manager` (+ `solution-architect`, `technical-consultant` khi mức Cao trở lên) |
+| Pipeline Automation | lăng kính `tech-lead`, `qc-manager` |
+| Pipeline Thiết kế test | lăng kính `qc-manager` |
+| Pipeline Dọn dẹp | lăng kính `tech-lead` |
+| Pipeline Tài liệu | — (khuyến nghị lăng kính `solution-architect` khi ADR/kiến trúc) |
+| Pipeline Nâng cấp | lăng kính `tech-lead`, `qc-manager`, `technical-consultant` (+ `solution-architect` khi mức Cao trở lên) |
+| Pipeline Migration | lăng kính `solution-architect`, `tech-lead`, `qc-manager` |
+| Pipeline Hạ tầng | lăng kính `tech-lead`, `solution-architect` |
+| Pipeline Gỡ tính năng | lăng kính `solution-architect`, `tech-lead`, `qc-manager` |
+| Pipeline Hiệu năng | lăng kính `tech-lead`, `solution-architect`, `qc-manager` |
+| Pipeline Sửa dữ liệu | lăng kính `tech-lead`, `qc-manager` |
+| Pipeline UI từ thiết kế | lăng kính `ui-ux-engineer`, `tech-lead`, `qc-manager` |
+| Pipeline Thiết kế UI/UX | lăng kính `ui-ux-engineer`, `tech-lead`, `qc-manager` |
+| Pipeline loại B | — không review kế hoạch; chỉ `reviewer-done` |
+| `Đổi UI/UX: Có` | + lăng kính `ui-ux-engineer` |
+| `Công nghệ mới: Có` hoặc mức Cao trở lên | + lăng kính `technical-consultant` |
+| Mọi pipeline có acceptance | + cổng `reviewer-plan` và `reviewer-done` |
 
-File review theo `templates/review.md`; review là sản phẩm quy trình, không ghi changelog của feature. S2 chỉ được để lại khi user chấp nhận (`Chấp nhận — user đồng ý <ngày>`) — hỏi trước `reviewer-plan`; S1 luôn phải xử lý.
+File review theo `templates/review.md`. S2 chỉ giữ khi user chấp nhận trước `reviewer-plan`; S1 luôn xử lý.
 
 ## Phạm vi (đọc gì, sửa gì)
 
-`scope.conf` cạnh file này là nguồn duy nhất: project chia thành vùng (`analysis`, `plan`, `acceptance`, `spec`, `automation`, `code`, `docs`, `report`, `prodrun`, `design`, `locked`, `secret`...), mỗi agent có danh sách vùng được đọc và được sửa. Claude Code: hook `scripts/guard-scope.sh` trong frontmatter từng agent chặn trước khi tool chạy (Read/Grep/Edit/Write/Bash/PowerShell — kể cả lệnh shell ghi file, `pipeline-check freeze|restart|cleanup`, `git commit|push|reset|checkout|clean`). Công cụ khác: bảng phạm vi nằm trong thân agent (mục "Phạm vi", do `agents-sync` sinh), agent tự tuân thủ — điều phối viên so file agent báo đã đổi với vùng được sửa.
+`scope.conf` là nguồn duy nhất. Claude Code: hook `guard-scope`. Công cụ khác: mục "Phạm vi" trong thân agent (sinh bởi `agents-sync`).
 
-- Agent bị chặn → trả về điều phối viên (file nào, vì sao). Điều phối viên giao cho agent có quyền, tự làm phần thuộc quyền điều phối, hoặc hỏi user — **không** nới `scope.conf` để cho qua; đổi phạm vi là quyết định của user.
-- Không agent nào sửa: `locked` (quy ước, `pipeline.conf`, lint config đóng băng, `freeze.ini`, acceptance cũ), `core`, `approval`, `secret`, `CHANGELOG.md` gốc, `docs/knowledge/`, `docs/debt.md`, `prod-runs.md` — điều phối viên làm (lint config/quy ước: khi user đồng ý).
-- Đường dẫn vùng theo project: `zone.*` trong `docs/pipeline.conf` (skill `sj96-project-init`). Xem file thuộc vùng nào: `sh scripts/guard-scope.sh --agent <tên> --explain <file>...`.
+- Agent bị chặn → trả điều phối viên; không nới `scope.conf` khi user chưa quyết.
+- Không agent sửa: `locked`, `core`, `approval`, `secret`, `CHANGELOG.md` gốc, `docs/knowledge/`, `docs/debt.md`, `prod-runs.md`, `checkpoints.md` (chỉ điều phối viên).
+- `sh scripts/guard-scope.sh --agent <tên> --explain <file>...`
 
 ## Giao việc (brief)
 
-Agent chỉ biết những gì được giao: pipeline, đường dẫn project + feature, task ID / scenario, việc cụ thể, ràng buộc đã chốt với user, câu trả lời user liên quan, **task đang chạy song song và file của chúng** (không đụng). Không dán lại nội dung file — trỏ đường dẫn.
+1. Chạy `pipeline-check next <feature>` (hoặc nhiều hồ sơ một lần).
+2. Brief **trích nguyên văn** từng dòng `NEXT` (agent, việc, đầu vào, output, xong khi, `tạo bù` nếu có).
+3. Thêm: đường dẫn project + feature, task/scenario ID, ràng buộc user, task song song + file của chúng. **Không** dán nội dung file — trỏ đường dẫn/mục.
+4. Review: `Lăng kính: <ID>[, …]` hoặc `Cổng: reviewer-plan|reviewer-done`.
+5. **Không chép hộ** output agent (BR-15): agent tự `Write` hoặc `cp` template + `Edit`. **Đường lui:** host chặn cả hai → agent trả nguyên văn + lý do; điều phối viên ghi hộ, handoff có `Ghi hộ: điều phối viên <yyyy-mm-dd> (host chặn)` — không áp dụng khi chỉ bị `guard-scope` vùng.
+6. **Cấm** giao việc cho agent ngoài 5 agent khi công cụ có agent (`subagent_type` / tên agent ∈ 6).
+
+Thiếu field lựa chọn mục 2 (`Kiểm bằng`, `Thư mục spike`, …) mà `next` báo `field:<tên>` → giao `analyst` ghi field đó (R31).
 
 ## Theo công cụ
 
-| Công cụ | Agent cài ở (skill `sj96-workflow-setup`) | Gọi agent |
+| Công cụ | Agent cài ở | Gọi agent |
 |---|---|---|
-| Claude Code | `~/.claude/agents/workflow/` + hook `guard-scope` | tool `Agent` với `subagent_type: <tên>`; nhiều lời gọi trong một tin nhắn để chạy song song |
+| Claude Code | `~/.claude/agents/workflow/` + hook | `subagent_type:` một trong 6 tên |
 | Cursor | `~/.cursor/agents/` | "dùng agent `<tên>` để …" |
-| Codex | `~/.codex/agents/*.toml` | "dùng agent `<tên>` để …" |
-| OpenCode | `~/.config/opencode/agents/` (`mode: subagent`) | `@<tên>` hoặc để session chính giao qua tool task |
-| GitHub Copilot (CLI, IDE) | `~/.copilot/agents/*.agent.md` | chọn agent `<tên>` / "dùng agent `<tên>` để …" |
-| Công cụ khác (`npx skills` hỗ trợ ~80) | không cài — **chế độ vai trò** | xem dưới |
+| Codex | `~/.codex/agents/` | tương tự |
+| OpenCode | `~/.config/opencode/agents/` | `@<tên>` |
+| GitHub Copilot | `~/.copilot/agents/` | chọn agent `<tên>` |
+| Công cụ khác | chế độ vai trò | xem dưới |
 
-Công cụ không chạy được nhiều agent cùng lúc: giữ nguyên thứ tự theo `waves`, chạy lần lượt từng task của đợt; quy tắc file một chủ (`changelog/T<n>.md` + `merge-changelog`) vẫn áp dụng để hồ sơ giống nhau giữa các công cụ.
+Công cụ không song song agent: giữ thứ tự `waves`/`next`, chạy lần lượt.
 
-**Chế độ vai trò** (agent chưa cài, hoặc công cụ không có agent theo tên):
-- Công cụ có subagent chung: giao cho subagent chung, brief = thân file `sj96-workflow-setup/agents/<vai>.md` (gồm mục Phạm vi — là luật) + brief việc như trên. Song song như agent có tên.
-- Công cụ không có subagent: session chính tự đóng từng vai — trước mỗi việc đọc file vai, mở đầu bằng "Vai: `<tên>`", chỉ sửa vùng của vai, trả báo cáo theo mục "Trả về" của vai rồi mới chuyển vai. Review chuyên gia vẫn ghi `reviews/<vai>.md`; cổng `verify` không đổi.
-- Báo user một lần: cài agent bằng skill `sj96-workflow-setup` nếu công cụ hỗ trợ.
+**Chế độ vai trò** (agent chưa cài):
+- Subagent chung: brief = thân `agents/<một trong 6>.md` + dòng `NEXT`.
+- Không subagent: session đọc lần lượt **6 file** vai, mở đầu "Vai: `analyst`"…; review vẫn ghi `reviews/<lăng kính>.md` qua vai `reviewer`.
+- Báo user cài `sj96-workflow-setup` nếu công cụ hỗ trợ.
 
-Agent chuyên gia và `reviewer` làm theo skill `sj96-expert-review` (playbook từng vai). Sửa agent: chỉ sửa `sj96-workflow-setup/agents/<tên>.md` (+ `models.conf`), rồi chạy `scripts/agents-sync` (sh/ps1) để sinh lại bản Cursor/Codex/OpenCode/Copilot; `agents-sync --check` FAIL nghĩa là bản sinh đã lệch.
+`reviewer` làm theo `sj96-expert-review`. Sửa agent: chỉ `agents/<tên>.md` + `models.conf`, rồi `agents-sync`; không sửa tay `generated/`.
