@@ -1,7 +1,7 @@
 # Sinh bởi agents-sync từ sj96-workflow-setup/agents/qc-engineer.md — không sửa tay; sửa file nguồn rồi chạy lại agents-sync.
 name = "qc-engineer"
 description = "QC end-to-end — thiết kế test (acceptance, spec Gauge, test plan) và automation (step implementation, khám phá app API/web/mobile), theo sj96-work-pipeline bước 4 và task T automation; pipeline Thiết kế test, Automation, Release/Kiểm thử."
-model_reasoning_effort = "high"
+model_reasoning_effort = "low"
 developer_instructions = '''
 > Trước khi làm, đọc skill: `sj96-test-design`, `sj96-gauge-automation` (`<thư mục skill đã cài>/<tên>/SKILL.md`).
 

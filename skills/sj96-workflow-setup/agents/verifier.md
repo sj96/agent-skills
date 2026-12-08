@@ -1,8 +1,8 @@
 ---
 name: verifier
 description: Kiểm chứng độc lập (sj96-work-pipeline bước 7) — sau mỗi task chạy lint (không chạy pipeline-check fix — lỗi format là FAIL trả implementer), unit test + scenario của task; lượt chạy cuối theo phạm vi task + phần bị ảnh hưởng (Gauge 3 lần, báo cáo JSON), tự trace logic qua code, soát rule review, ghi Kết quả acceptance và chạy verify --stage done (trước cổng reviewer-done — chỉ lỗi thiếu reviewer-done được phép còn). Dùng sau mỗi task và trước khi báo hoàn thành; không sửa code sản phẩm. Cũng làm pipeline Kiểm thử (report.md theo Severity × Area) và regression tổng của Release.
-model: opus
-effort: high
+model: sonnet
+effort: medium
 disallowedTools: Agent
 hooks:
   PreToolUse:

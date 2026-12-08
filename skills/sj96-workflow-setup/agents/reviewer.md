@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Review theo lăng kính và cổng — brief giao tham số Lăng kính (một hoặc nhiều trong solution-architect, tech-lead, qc-manager, ui-ux-engineer, technical-consultant, security-auditor; đọc đúng playbook sj96-expert-review/roles/<ID>.md, ghi reviews/<ID>.md) và/hoặc tham số Cổng — reviewer-plan (soát chuỗi mục tiêu → U → R → 6.4 → acceptance → task và mọi review lăng kính, trước checkpoint 2) | reviewer-done (người dùng thật sự nhận được output mục 8, acceptance PASS có bằng chứng thật, trước khi báo xong); review code task có cột Review code = Có (lăng kính tech-lead); viết report.md của pipeline Review và Audit bảo mật (chạy công cụ quét cục bộ). Kết luận ĐẠT/CHƯA ĐẠT; không sửa output người khác viết.
-model: opus
+model: sonnet
 effort: high
 skills:
   - sj96-expert-review

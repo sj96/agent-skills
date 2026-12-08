@@ -36,7 +36,7 @@ compatibility: Cài agent gốc cho Claude Code, Cursor, Codex, OpenCode, GitHub
 | Hook phạm vi agent (`guard-scope`) | nằm sẵn trong frontmatter từng agent | — (luật trong thân agent) | — | — | — |
 
 Công cụ khác (`npx skills` hỗ trợ ~80): không có gì để cài — dùng **chế độ vai trò** (`sj96-work-pipeline/orchestration.md` mục "Theo công cụ"): agent chính đọc `agents/<vai>.md` làm brief cho subagent chung, hoặc tự đóng từng vai. Không có hook → luật acceptance/phạm vi do agent tự tuân thủ; báo user điều này một lần.
-Model: `agents/models.conf` — Cursor luôn `inherit`; OpenCode (`provider/model`) và Copilot để trống = model của session.
+Model: `agents/models.conf` + `model`/`effort` trong frontmatter từng `agents/<tên>.md` (Claude Code). Cursor luôn `inherit`; Codex/OpenCode/Copilot map tầng strong/fast/default. Claude: mặc định chỉ `analyst` dùng opus; còn lại sonnet (xem comment đầu `models.conf`).
 
 File agent do user tự viết trong các thư mục trên không bị ghi đè hay xoá — setup chỉ đụng file có dòng `Sinh bởi agents-sync`.
 

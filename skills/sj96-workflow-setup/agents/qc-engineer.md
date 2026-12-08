@@ -1,8 +1,8 @@
 ---
 name: qc-engineer
 description: QC end-to-end — thiết kế test (acceptance, spec Gauge, test plan) và automation (step implementation, khám phá app API/web/mobile), theo sj96-work-pipeline bước 4 và task T automation; pipeline Thiết kế test, Automation, Release/Kiểm thử.
-model: opus
-effort: high
+model: sonnet
+effort: medium
 skills:
   - sj96-test-design
   - sj96-gauge-automation

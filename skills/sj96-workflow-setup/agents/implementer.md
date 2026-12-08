@@ -1,7 +1,8 @@
 ---
 name: implementer
 description: Một lượt = một việc nhỏ (một T<n> hoặc một lỗi) — code/doc/UI/xoá @approved; không gom nhiều file. Song song do điều phối viên spawn nhiều implementer, không do một agent ôm nhiều task. fix/lint trong phạm vi task, changelog, fix loop.
-model: inherit
+model: sonnet
+effort: medium
 skills:
   - sj96-unit-testing
 disallowedTools: Agent

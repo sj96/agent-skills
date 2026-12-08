@@ -7,6 +7,13 @@ Phiên bản hiện tại nằm ở `skills/sj96-workflow-setup/VERSION` — m�
 Chỉ khi user yêu cầu release mới lên `1.0.0`; sau đó theo SemVer (sửa lỗi → patch, thêm tính năng tương thích → minor, phá tương thích → major).
 Mỗi mục ghi **Added** (tạo), **Changed** (sửa), **Removed** (xoá), kèm lý do (yêu cầu của user hoặc lesson).
 
+## [0.0.8] — 2026-12-08
+
+### Changed
+- **Model Claude Code theo agent** — chỉ `analyst` giữ `opus` + `effort: high`; `reviewer` `sonnet` + high; `qc-engineer`, `verifier`, `implementer` `sonnet` + medium (tránh inherit model đắt của session điều phối). Ghi trong `agents/models.conf`.
+
+Nguồn: user yêu cầu tối ưu tốc độ/tài nguyên 2026-12-08.
+
 ## [0.0.7] — 2026-12-08
 
 ### Added

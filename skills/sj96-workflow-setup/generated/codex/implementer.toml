@@ -1,7 +1,7 @@
 # Sinh bởi agents-sync từ sj96-workflow-setup/agents/implementer.md — không sửa tay; sửa file nguồn rồi chạy lại agents-sync.
 name = "implementer"
 description = "Một lượt = một việc nhỏ (một T<n> hoặc một lỗi) — code/doc/UI/xoá @approved; không gom nhiều file. Song song do điều phối viên spawn nhiều implementer, không do một agent ôm nhiều task. fix/lint trong phạm vi task, changelog, fix loop."
-model_reasoning_effort = "medium"
+model_reasoning_effort = "low"
 developer_instructions = '''
 > Trước khi làm, đọc skill: `sj96-unit-testing` (`<thư mục skill đã cài>/<tên>/SKILL.md`).
 
